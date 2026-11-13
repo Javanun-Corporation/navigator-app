@@ -32,3 +32,14 @@ export const dropReminder = (validationId: string): void => {
         console.warn('lva-rating-store: could not drop a rating reminder:', error);
     }
 };
+
+// The validation the wizard's own rating screen (its step 4) is asking for, kept in memory only, so PendingRatingGate never shows its screen over the wizard's for the same entry.
+let wizardAskingFor: string | null = null;
+
+// Called by the wizard with the validation id when its step 4 shows, and with null when the rating is saved or the screen leaves step 4.
+export const setAskingInWizard = (validationId: string | null): void => {
+    wizardAskingFor = validationId;
+};
+
+// The validation id the wizard is asking for now, or null when it is asking for none.
+export const askingInWizard = (): string | null => wizardAskingFor;

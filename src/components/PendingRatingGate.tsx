@@ -6,12 +6,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { YStack } from 'tamagui';
 import LvaRatingPrompt from './LvaRatingPrompt';
 import { getRatingState, isWholeStars, postRating, ratingUrl, reminderAction } from '../utils/lva-rating';
-import { dropReminder, readReminders, RatingReminder } from '../utils/lva-rating-store';
+import { askingInWizard, dropReminder, readReminders, RatingReminder } from '../utils/lva-rating-store';
 import { toast } from '../utils/toast';
 
 const VALIDATION_COMPLETE_API_URL = Config.VALIDATION_COMPLETE_API_URL;
 
-// A reminder younger than this was just saved by the wizard's own rating screen (its step 4), which is still asking for that rating, so a check leaves it alone and the two screens never show at once.
+// A reminder younger than this was just saved by the wizard, which is about to show its own rating screen (its step 4) for it, so a check leaves it alone until the wizard has marked it with setAskingInWizard.
 const FRESH_REMINDER_MS = 10 * 1000;
 
 const isFresh = (reminder: RatingReminder, now: number) => {
@@ -33,13 +33,14 @@ const PendingRatingGate = () => {
         asking.current = queue.length > 0;
     }, [queue]);
 
-    // One check of every stored reminder that is not fresh. It never overlaps another check and never starts while the rating screen is showing.
+    // One check of every stored reminder that is not fresh and that the wizard's step 4 is not asking for, so the two screens never show at once for the same entry; a skipped reminder is neither asked nor dropped. It never overlaps another check and never starts while the rating screen is showing.
     const check = useCallback(async () => {
         if (checking.current || asking.current || !VALIDATION_COMPLETE_API_URL) {
             return;
         }
         const now = Date.now();
-        const due = readReminders().filter((reminder) => !isFresh(reminder, now));
+        const inWizard = askingInWizard();
+        const due = readReminders().filter((reminder) => !isFresh(reminder, now) && reminder.validationId !== inWizard);
         if (due.length === 0) {
             return;
         }

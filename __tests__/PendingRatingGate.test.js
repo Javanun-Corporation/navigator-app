@@ -2,7 +2,7 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { Alert, AppState } from 'react-native';
 import { getRatingState, postRating } from '../src/utils/lva-rating';
-import { dropReminder, readReminders } from '../src/utils/lva-rating-store';
+import { dropReminder, readReminders, setAskingInWizard } from '../src/utils/lva-rating-store';
 import { toast } from '../src/utils/toast';
 import PendingRatingGate from '../src/components/PendingRatingGate';
 
@@ -41,7 +41,12 @@ jest.mock('../src/utils/lva-rating', () => ({
     ratingUrl: jest.fn((url) => `${url}rating`),
 }));
 
-jest.mock('../src/utils/lva-rating-store', () => ({ readReminders: jest.fn(), dropReminder: jest.fn() }));
+// The store's storage is mocked, while its in-memory wizard marker is the real one, so these tests drive setAskingInWizard and askingInWizard as the wizard and the gate use them.
+jest.mock('../src/hooks/use-storage', () => ({ get: jest.fn(), set: jest.fn() }));
+jest.mock('../src/utils/lva-rating-store', () => {
+    const actual = jest.requireActual('../src/utils/lva-rating-store');
+    return { readReminders: jest.fn(), dropReminder: jest.fn(), askingInWizard: actual.askingInWizard, setAskingInWizard: actual.setAskingInWizard };
+});
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -86,6 +91,7 @@ const rate = async (stars) => {
 beforeEach(() => {
     jest.clearAllMocks();
     readReminders.mockReturnValue([]);
+    setAskingInWizard(null);
     getRatingState.mockResolvedValue({ status: null, body: null });
     postRating.mockResolvedValue({ ok: true, alreadyRated: false });
 });
@@ -218,6 +224,41 @@ describe('PendingRatingGate', () => {
         expect(getRatingState).toHaveBeenCalledTimes(1);
         expect(getRatingState).toHaveBeenCalledWith({ url: RATING_URL, orderToken: 'token_val_old' });
         expect(modals()).toHaveLength(0);
+    });
+
+    test('a reminder the wizard is asking for is skipped on a foreground check', async () => {
+        readReminders.mockReturnValue([reminder('val_1'), reminder('val_2')]);
+        setAskingInWizard('val_1');
+        getRatingState.mockImplementation(({ orderToken }) => Promise.resolve(orderToken === 'token_val_1' ? { status: 200, body: { owed: true } } : { status: null, body: null }));
+        await render();
+        expect(getRatingState).toHaveBeenCalledTimes(1);
+        expect(getRatingState).toHaveBeenCalledWith({ url: RATING_URL, orderToken: 'token_val_2' });
+        await act(async () => {
+            appStateHandler()('active');
+        });
+        await flush();
+        expect(getRatingState).toHaveBeenCalledTimes(2);
+        expect(getRatingState).not.toHaveBeenCalledWith({ url: RATING_URL, orderToken: 'token_val_1' });
+        expect(modals()).toHaveLength(0);
+        expect(dropReminder).not.toHaveBeenCalled();
+    });
+
+    test('a reminder is asked again once the wizard stops asking for it', async () => {
+        readReminders.mockReturnValue([reminder('val_1')]);
+        setAskingInWizard('val_1');
+        getRatingState.mockResolvedValue({ status: 200, body: { owed: true } });
+        await render();
+        expect(getRatingState).not.toHaveBeenCalled();
+        expect(modals()).toHaveLength(0);
+        setAskingInWizard(null);
+        await act(async () => {
+            appStateHandler()('active');
+        });
+        await flush();
+        expect(getRatingState).toHaveBeenCalledWith({ url: RATING_URL, orderToken: 'token_val_1' });
+        expect(modals()).toHaveLength(1);
+        expect(prompts()).toHaveLength(1);
+        expect(dropReminder).not.toHaveBeenCalled();
     });
 
     test('the modal cannot be dismissed', async () => {

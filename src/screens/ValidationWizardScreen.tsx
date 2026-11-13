@@ -21,7 +21,7 @@ import useFleetbase from '../hooks/use-fleetbase';
 import useStorage from '../hooks/use-storage';
 import { readOrderToken, serverErrorMessage, validationIdFromOrderToken } from '../utils/beesure-handshake';
 import { answersFor, isAsked, isWholeStars, NOTHING_ASKED, notesPageShown, postRating, ratingUrl, scoresPageShown } from '../utils/lva-rating';
-import { dropReminder, saveReminder } from '../utils/lva-rating-store';
+import { askingInWizard, dropReminder, saveReminder, setAskingInWizard } from '../utils/lva-rating-store';
 import { DEFAULT_PHOTO_MAX_ATTEMPTS } from '../utils/photo-capture';
 import { createTryUploader, photoTryUrl, PhotoTry, TryRole, TryUploader } from '../utils/photo-tries';
 import { toast } from '../utils/toast';
@@ -126,9 +126,14 @@ const ValidationWizardScreen = ({ route }) => {
     }, [orderData.id]);
 
     // The rating is required (LR8): while step 4 shows, leaving the screen and the phone's back button do nothing until the rating is saved.
+    // While step 4 shows, its validation id is marked as asked here, so PendingRatingGate leaves that reminder alone; leaving step 4 or the screen clears the mark if it is still this entry's.
     useEffect(() => {
         if (step !== 4) {
             return undefined;
+        }
+        const askingFor = ratingTarget.current?.validationId || null;
+        if (askingFor) {
+            setAskingInWizard(askingFor);
         }
         const removeBeforeRemove = navigation.addListener('beforeRemove', (e) => {
             if (!ratingSaved.current) {
@@ -137,6 +142,9 @@ const ValidationWizardScreen = ({ route }) => {
         });
         const backPress = BackHandler.addEventListener('hardwareBackPress', () => true);
         return () => {
+            if (askingFor && askingInWizard() === askingFor) {
+                setAskingInWizard(null);
+            }
             removeBeforeRemove();
             backPress.remove();
         };
@@ -297,6 +305,7 @@ const ValidationWizardScreen = ({ route }) => {
         ratingInFlight.current = false;
         if (result.ok) {
             dropReminder(target.validationId);
+            setAskingInWizard(null);
             ratingSaved.current = true;
             toast.success('Rating saved.');
             navigation.goBack();
