@@ -126,7 +126,7 @@ const ValidationWizardScreen = ({ route }) => {
     }, [orderData.id]);
 
     // The rating is required (LR8): while step 4 shows, leaving the screen and the phone's back button do nothing until the rating is saved.
-    // While step 4 shows, its validation id is marked as asked here, so PendingRatingGate leaves that reminder alone; leaving step 4 or the screen clears the mark if it is still this entry's.
+    // While step 4 shows, its validation id is marked as asked here, so PendingRatingGate asks for no owed rating while it shows; leaving step 4 or the screen clears the mark if it is still this entry's.
     useEffect(() => {
         if (step !== 4) {
             return undefined;

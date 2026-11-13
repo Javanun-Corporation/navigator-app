@@ -33,7 +33,7 @@ export const dropReminder = (validationId: string): void => {
     }
 };
 
-// The validation the wizard's own rating screen (its step 4) is asking for, kept in memory only, so PendingRatingGate never shows its screen over the wizard's for the same entry.
+// The validation the wizard's own rating screen (its step 4) is asking for, kept in memory only; while it is set PendingRatingGate asks for no owed rating at all, so its screen never shows over the wizard's.
 let wizardAskingFor: string | null = null;
 
 // Called by the wizard with the validation id when its step 4 shows, and with null when the rating is saved or the screen leaves step 4.
