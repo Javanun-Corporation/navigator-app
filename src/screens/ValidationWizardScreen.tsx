@@ -8,7 +8,7 @@ import { Button, Spinner, Text, XStack, YStack, useTheme } from 'tamagui';
 import { FontAwesomeIcon } from '@fortawesome/react-native-fontawesome';
 import { faCheck, faChevronLeft, faChevronRight, faClipboardCheck, faNoteSticky, faXmark } from '@fortawesome/free-solid-svg-icons';
 import AutomatedCaptureFlow, { CaptureAttempts, CapturedPhotoSet } from '../components/AutomatedCaptureFlow';
-import LvaHandshakeStep from '../components/LvaHandshakeStep';
+import LvaHandshakeStep, { WizardSettings } from '../components/LvaHandshakeStep';
 import ScoreInfoButton from '../components/ScoreInfoButton';
 import ScoreWidgetDevToggle from '../components/ScoreWidgetDevToggle';
 import { ScoreInputWidget } from '../components/score-inputs';
@@ -68,6 +68,7 @@ const ValidationWizardScreen = ({ route }) => {
 
     // The limit from step 0 and the tries this visit has used. The counters live here, not in the capture flow, so the remount from step 2's Back does not reset them.
     const [photoMaxAttempts, setPhotoMaxAttempts] = useState(DEFAULT_PHOTO_MAX_ATTEMPTS);
+    const [wizardSettings, setWizardSettings] = useState<WizardSettings | null>(null);
     const captureAttempts = useRef<CaptureAttempts>({ face: 0, frontFailures: 0, backFailures: 0, tries: { lva_face: 0, lva_id: 0, lva_id_back: 0 } });
 
     // The uploader for this visit, made on first use because it needs the order token, and dropped with the visit's other state.
@@ -214,7 +215,7 @@ const ValidationWizardScreen = ({ route }) => {
     return (
         <YStack flex={1} bg='$background' safeArea>
             {/* --- STEP 0: BEESURE HANDSHAKE --- */}
-            {step === 0 && <LvaHandshakeStep orderToken={readOrderToken(order)} driverId={driver?.id ?? null} onDone={(limit) => { setPhotoMaxAttempts(limit); setStep(1); }} onLeave={() => navigation.goBack()} />}
+            {step === 0 && <LvaHandshakeStep orderToken={readOrderToken(order)} driverId={driver?.id ?? null} onDone={(settings) => { setPhotoMaxAttempts(settings.photoMaxAttempts); setWizardSettings(settings); setStep(1); }} onLeave={() => navigation.goBack()} />}
 
             {/* --- STEP 1: AUTOMATED FACE + ID CAPTURE --- */}
             {/* Full-bleed (no padding/heading) so the camera gets the entire screen - the step
