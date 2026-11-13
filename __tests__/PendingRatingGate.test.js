@@ -226,21 +226,59 @@ describe('PendingRatingGate', () => {
         expect(modals()).toHaveLength(0);
     });
 
-    test('a reminder the wizard is asking for is skipped on a foreground check', async () => {
+    test('no reminder is asked while the wizard asks for another', async () => {
         readReminders.mockReturnValue([reminder('val_1'), reminder('val_2')]);
-        setAskingInWizard('val_1');
-        getRatingState.mockImplementation(({ orderToken }) => Promise.resolve(orderToken === 'token_val_1' ? { status: 200, body: { owed: true } } : { status: null, body: null }));
+        getRatingState.mockResolvedValue({ status: 200, body: { owed: true } });
+        for (const marked of ['val_3', 'val_1']) {
+            setAskingInWizard(marked);
+            await render();
+            await act(async () => {
+                appStateHandler()('active');
+            });
+            await flush();
+            expect(getRatingState).not.toHaveBeenCalled();
+            expect(modals()).toHaveLength(0);
+            expect(dropReminder).not.toHaveBeenCalled();
+            act(() => {
+                renderer.unmount();
+            });
+            renderer = null;
+        }
+    });
+
+    test('a check that started before the wizard marked its entry does not show it', async () => {
+        readReminders.mockReturnValue([reminder('val_1')]);
+        let answer;
+        getRatingState.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
         await render();
         expect(getRatingState).toHaveBeenCalledTimes(1);
-        expect(getRatingState).toHaveBeenCalledWith({ url: RATING_URL, orderToken: 'token_val_2' });
+        setAskingInWizard('val_1');
+        await act(async () => {
+            answer({ status: 200, body: { owed: true } });
+        });
+        await flush();
+        expect(modals()).toHaveLength(0);
+        expect(dropReminder).not.toHaveBeenCalled();
+    });
+
+    test('a check that started before the wizard marked another entry shows nothing either', async () => {
+        readReminders.mockReturnValue([reminder('val_1')]);
+        let answer;
+        getRatingState.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+        await render();
+        setAskingInWizard('val_9');
+        await act(async () => {
+            answer({ status: 200, body: { owed: true } });
+        });
+        await flush();
+        expect(modals()).toHaveLength(0);
+        setAskingInWizard(null);
+        getRatingState.mockResolvedValue({ status: 200, body: { owed: true } });
         await act(async () => {
             appStateHandler()('active');
         });
         await flush();
-        expect(getRatingState).toHaveBeenCalledTimes(2);
-        expect(getRatingState).not.toHaveBeenCalledWith({ url: RATING_URL, orderToken: 'token_val_1' });
-        expect(modals()).toHaveLength(0);
-        expect(dropReminder).not.toHaveBeenCalled();
+        expect(modals()).toHaveLength(1);
     });
 
     test('a reminder is asked again once the wizard stops asking for it', async () => {

@@ -33,14 +33,13 @@ const PendingRatingGate = () => {
         asking.current = queue.length > 0;
     }, [queue]);
 
-    // One check of every stored reminder that is not fresh and that the wizard's step 4 is not asking for, so the two screens never show at once for the same entry; a skipped reminder is neither asked nor dropped. It never overlaps another check and never starts while the rating screen is showing.
+    // One check of every stored reminder that is not fresh. While the wizard's step 4 asks for a rating the gate starts no check and shows nothing, so the two rating screens never show at once; the reminders it skipped are asked at the next check after the wizard stops asking, and a skipped reminder is neither asked nor dropped. It never overlaps another check and never starts while the rating screen is showing.
     const check = useCallback(async () => {
-        if (checking.current || asking.current || !VALIDATION_COMPLETE_API_URL) {
+        if (checking.current || asking.current || askingInWizard() !== null || !VALIDATION_COMPLETE_API_URL) {
             return;
         }
         const now = Date.now();
-        const inWizard = askingInWizard();
-        const due = readReminders().filter((reminder) => !isFresh(reminder, now) && reminder.validationId !== inWizard);
+        const due = readReminders().filter((reminder) => !isFresh(reminder, now));
         if (due.length === 0) {
             return;
         }
@@ -62,7 +61,8 @@ const PendingRatingGate = () => {
         } finally {
             checking.current = false;
         }
-        if (mounted.current && owed.length > 0) {
+        // The wizard can mark an entry while the answers are on their way, so this checks the marker again: nothing is queued while the wizard asks, and the owed entries stay stored for the next check.
+        if (mounted.current && owed.length > 0 && askingInWizard() === null) {
             asking.current = true;
             setQueue(owed);
         }
