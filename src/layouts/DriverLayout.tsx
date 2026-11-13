@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { EventRegister } from 'react-native-event-listeners';
 import LoadingOverlay from '../components/LoadingOverlay';
+import PendingRatingGate from '../components/PendingRatingGate';
 import { useChat } from '../contexts/ChatContext';
 import { useNotification } from '../contexts/NotificationContext';
 import { useOrderManager } from '../contexts/OrderManagerContext';
@@ -139,6 +140,7 @@ const DriverLayout = ({ children, descriptors, navigation: tabNavigation }) => {
         <View style={{ width: '100%', height: '100%', flex: 1 }}>
             {children}
             <LoadingOverlay visible={isTabSwitching} />
+            <PendingRatingGate />
         </View>
     );
 };
