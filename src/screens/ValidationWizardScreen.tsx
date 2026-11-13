@@ -2,13 +2,15 @@
 import { Order } from '@fleetbase/sdk';
 import { useNavigation } from '@react-navigation/native';
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, ScrollView, TextInput } from 'react-native';
+import { Alert, BackHandler, Platform, ScrollView, TextInput } from 'react-native';
+import DeviceInfo from 'react-native-device-info';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Spinner, Text, XStack, YStack, useTheme } from 'tamagui';
 import { FontAwesomeIcon } from '@fortawesome/react-native-fontawesome';
 import { faCheck, faChevronLeft, faChevronRight, faClipboardCheck, faNoteSticky, faXmark } from '@fortawesome/free-solid-svg-icons';
 import AutomatedCaptureFlow, { CaptureAttempts, CapturedPhotoSet } from '../components/AutomatedCaptureFlow';
 import LvaHandshakeStep, { WizardSettings } from '../components/LvaHandshakeStep';
+import LvaRatingPrompt from '../components/LvaRatingPrompt';
 import ScoreInfoButton from '../components/ScoreInfoButton';
 import ScoreWidgetDevToggle from '../components/ScoreWidgetDevToggle';
 import { ScoreInputWidget } from '../components/score-inputs';
@@ -17,8 +19,9 @@ import { useAuth } from '../contexts/AuthContext';
 import { useTempStore } from '../contexts/TempStoreContext';
 import useFleetbase from '../hooks/use-fleetbase';
 import useStorage from '../hooks/use-storage';
-import { readOrderToken, serverErrorMessage } from '../utils/beesure-handshake';
-import { answersFor, isAsked, NOTHING_ASKED, notesPageShown, scoresPageShown } from '../utils/lva-rating';
+import { readOrderToken, serverErrorMessage, validationIdFromOrderToken } from '../utils/beesure-handshake';
+import { answersFor, isAsked, isWholeStars, NOTHING_ASKED, notesPageShown, postRating, ratingUrl, scoresPageShown } from '../utils/lva-rating';
+import { dropReminder, saveReminder } from '../utils/lva-rating-store';
 import { DEFAULT_PHOTO_MAX_ATTEMPTS } from '../utils/photo-capture';
 import { createTryUploader, photoTryUrl, PhotoTry, TryRole, TryUploader } from '../utils/photo-tries';
 import { toast } from '../utils/toast';
@@ -64,8 +67,9 @@ const ValidationWizardScreen = ({ route }) => {
     const subjectExists = store.subjectExists ?? true;
 
     // Wizard States
-    const [step, setStep] = useState(0); // 0 = BeeSure handshake, 1 = Photos, 2 = Scores, 3 = Notes
+    const [step, setStep] = useState(0); // 0 = BeeSure handshake, 1 = Photos, 2 = Scores, 3 = Notes, 4 = Rating
     const [isSubmitting, setIsSubmitting] = useState(false); // Used for final submission
+    const [isRating, setIsRating] = useState(false); // True while step 4's rating is being saved
     // True once the photos are in and no Survey page follows them: the screen then shows the sending state, or Try again after a failed send, instead of the capture flow.
     const [sendingWithNoPage, setSendingWithNoPage] = useState(false);
 
@@ -79,6 +83,12 @@ const ValidationWizardScreen = ({ route }) => {
         { key: 3, label: 'Notes', shown: notesPageShown(questions) },
     ].filter((page) => page.shown);
     const captureAttempts = useRef<CaptureAttempts>({ face: 0, frontFailures: 0, backFailures: 0, tries: { lva_face: 0, lva_id: 0, lva_id_back: 0 } });
+
+    // Step 4's rating: whether it shows the Submit rating button (lva_rating_confirm_button), the entry it rates, kept here before the temp store is cleared, and whether it was just saved, so leaving the screen is allowed again.
+    const ratingConfirmButton = wizardSettings?.ratingConfirmButton !== false;
+    const ratingTarget = useRef<{ validationId: string; orderToken: string; driverId: string } | null>(null);
+    const ratingSaved = useRef(false);
+    const ratingInFlight = useRef(false);
 
     // The uploader for this visit, made on first use because it needs the order token, and dropped with the visit's other state.
     const tryUploader = useRef<TryUploader | null>(null);
@@ -114,6 +124,23 @@ const ValidationWizardScreen = ({ route }) => {
             setValue('validationOrderId', orderData.id);
         }
     }, [orderData.id]);
+
+    // The rating is required (LR8): while step 4 shows, leaving the screen and the phone's back button do nothing until the rating is saved.
+    useEffect(() => {
+        if (step !== 4) {
+            return undefined;
+        }
+        const removeBeforeRemove = navigation.addListener('beforeRemove', (e) => {
+            if (!ratingSaved.current) {
+                e.preventDefault();
+            }
+        });
+        const backPress = BackHandler.addEventListener('hardwareBackPress', () => true);
+        return () => {
+            removeBeforeRemove();
+            backPress.remove();
+        };
+    }, [step, navigation]);
 
     // The page after the photos (1) or the Scores page (2): only a page that has something left to ask is shown, and after the last shown page the report is sent.
     const nextStepAfter = (current: 1 | 2): 2 | 3 | 'submit' => {
@@ -213,10 +240,24 @@ const ValidationWizardScreen = ({ route }) => {
                 throw new Error(`Failed to save the validation report to BeeSure (HTTP ${reportRes.status}).`);
             }
 
-            // 4. Close the Fleetbase activity with no report data and no proof, because BeeSure's handshake is the meeting's proof (HS11).
+            // The answer says whether the LVA owes a rating; an unreadable answer owes none, so the screen leaves as before.
+            const reportAnswer: any = await reportRes.json().catch(() => null);
+
+            // 4. Close the Fleetbase activity with no report data and no proof, because BeeSure's handshake is the meeting's proof (HS11). It closes before the rating screen, so a closed app never leaves the order open (LR15).
             await order.updateActivity({ activity: { ...activity, status: 'completed', code: 'completed' } });
 
             toast.success('Validation Submitted Successfully!');
+
+            // 5. When a rating is owed, keep the entry in a ref and a stored reminder before the temp store is cleared, so step 4 and a reopened app can rate it (LR18).
+            const ratingOwed = reportAnswer?.ratingOwed === true;
+            if (ratingOwed) {
+                const validationId: string = (typeof reportAnswer.validation_id === 'string' && reportAnswer.validation_id) || validationIdFromOrderToken(orderToken) || '';
+                ratingTarget.current = { validationId, orderToken, driverId: driver.id };
+                ratingSaved.current = false;
+                if (validationId) {
+                    saveReminder({ validationId, orderToken, driverId: driver.id, confirmButton: ratingConfirmButton, savedAt: Date.now() });
+                }
+            }
 
             // Clear the temp store
             setValue('validationPhotos', []);
@@ -231,13 +272,38 @@ const ValidationWizardScreen = ({ route }) => {
             setValue('subjectExists', true);
             setValue('validationOrderId', null);
 
-            navigation.goBack();
+            if (ratingOwed) {
+                setStep(4);
+            } else {
+                navigation.goBack();
+            }
         } catch (error) {
             console.error('Submission Flow Error:', error);
             Alert.alert('Submission Failed', error.message || 'An unexpected error occurred.');
         } finally {
             setIsSubmitting(false);
         }
+    };
+
+    // Step 4: saves the LVA's rating. A saved rating, or one the server already has (the sweep's automatic one), drops the reminder and leaves for the order; a failure shows its message and lets the LVA pick again.
+    const handleRate = async (stars: number) => {
+        const target = ratingTarget.current;
+        if (!target || ratingInFlight.current || !isWholeStars(stars)) {
+            return;
+        }
+        ratingInFlight.current = true;
+        setIsRating(true);
+        const result = await postRating({ url: ratingUrl(VALIDATION_COMPLETE_API_URL as string), orderToken: target.orderToken, stars, driverId: target.driverId, confirmButton: ratingConfirmButton, entryPoint: 'wizard', client: { platform: Platform.OS, appVersion: DeviceInfo.getVersion() } });
+        ratingInFlight.current = false;
+        if (result.ok) {
+            dropReminder(target.validationId);
+            ratingSaved.current = true;
+            toast.success('Rating saved.');
+            navigation.goBack();
+            return;
+        }
+        setIsRating(false);
+        Alert.alert('Rating not saved', result.message);
     };
 
     return (
@@ -293,7 +359,7 @@ const ValidationWizardScreen = ({ route }) => {
             )}
 
             {/* --- STEPS 2-3: SCORES & NOTES --- */}
-            {step > 1 && (
+            {(step === 2 || step === 3) && (
                 <ScrollView contentContainerStyle={{ flexGrow: 1, paddingBottom: 32 }} showsVerticalScrollIndicator={false}>
                     {/* Progress pills of the shown pages, hidden when fewer than two are shown */}
                     {shownPages.length > 1 && (
@@ -484,6 +550,10 @@ const ValidationWizardScreen = ({ route }) => {
                     )}
                 </ScrollView>
             )}
+
+            {/* --- STEP 4: THE LVA'S RATING OF THE CUSTOMER --- */}
+            {/* Required (LR8): no Skip and no Back, and leaving the screen is blocked until the rating is saved. */}
+            {step === 4 && <LvaRatingPrompt confirmButton={ratingConfirmButton} submitting={isRating} onRate={handleRate} />}
         </YStack>
     );
 };
