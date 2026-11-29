@@ -3,6 +3,7 @@ import React_RCTAppDelegate
 import ReactAppDependencyProvider
 import UIKit
 import FBSDKCoreKit
+import GoogleMaps
 import GoogleSignIn
 
 class AppDelegate: RCTAppDelegate {
@@ -12,6 +13,11 @@ class AppDelegate: RCTAppDelegate {
     ) -> Bool {
          // Initialize ReactNativeNotifications
         RNNotifications.startMonitorNotifications()
+
+        // Provide the Google Maps API key (react-native-maps)
+        if let apiKey = Bundle.main.object(forInfoDictionaryKey: "GMSApiKey") as? String, !apiKey.isEmpty {
+            GMSServices.provideAPIKey(apiKey)
+        }
 
         // Initialize the Facebook SDK
         ApplicationDelegate.shared.application(

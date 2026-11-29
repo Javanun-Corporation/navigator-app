@@ -53,7 +53,7 @@ jobs:
             - name: Create .env file
               run: |
                   echo "APP_LINK_PREFIX=${{ secrets.APP_LINK_PREFIX }}" > .env
-                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" > .env
+                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" >> .env
                   echo "GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_API_KEY }}" >> .env
                   echo "FACEBOOK_APP_ID=${{ secrets.FACEBOOK_APP_ID }}" >> .env
                   echo "FACEBOOK_CLIENT_TOKEN=${{ secrets.FACEBOOK_CLIENT_TOKEN }}" >> .env
@@ -104,7 +104,7 @@ jobs:
             - name: Create .env file
               run: |
                   echo "APP_LINK_PREFIX=${{ secrets.APP_LINK_PREFIX }}" > .env
-                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" > .env
+                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" >> .env
                   echo "GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_API_KEY }}" >> .env
                   echo "FACEBOOK_APP_ID=${{ secrets.FACEBOOK_APP_ID }}" >> .env
                   echo "FACEBOOK_CLIENT_TOKEN=${{ secrets.FACEBOOK_CLIENT_TOKEN }}" >> .env
@@ -214,6 +214,11 @@ jobs:
             - name: Checkout code
               uses: actions/checkout@v4
 
+            # TODO: once this job is first green, pin this to the exact Xcode
+            # version the run used (Setup Xcode step logs it) instead of
+            # latest-stable — react-native is on a 0.77 release candidate and
+            # an unannounced Xcode bump on GitHub's runner image could break
+            # the build silently.
             - name: Setup Xcode
               uses: maxim-lobanov/setup-xcode@v1
               with:
@@ -247,7 +252,7 @@ jobs:
             - name: Create .env file
               run: |
                   echo "APP_LINK_PREFIX=${{ secrets.APP_LINK_PREFIX }}" > .env
-                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" > .env
+                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" >> .env
                   echo "GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_API_KEY }}" >> .env
                   echo "FACEBOOK_APP_ID=${{ secrets.FACEBOOK_APP_ID }}" >> .env
                   echo "FACEBOOK_CLIENT_TOKEN=${{ secrets.FACEBOOK_CLIENT_TOKEN }}" >> .env
@@ -289,9 +294,12 @@ jobs:
                   if [ -n "$SIMULATOR_ID" ]; then
                       echo "Using iPhone simulator ID: $SIMULATOR_ID"
                       DESTINATION="id=$SIMULATOR_ID"
+                      echo "SIMULATOR_ID=$SIMULATOR_ID" >> $GITHUB_ENV
+                      echo "RUN_MAESTRO=true" >> $GITHUB_ENV
                   else
                       echo "No iPhone simulator found, trying generic iOS Simulator destination"
                       DESTINATION="generic/platform=iOS Simulator"
+                      echo "RUN_MAESTRO=false" >> $GITHUB_ENV
                   fi
 
                   echo "Building with destination: $DESTINATION"
@@ -304,6 +312,23 @@ jobs:
                     -derivedDataPath build \
                     -allowProvisioningUpdates \
                     build
+
+            - name: Boot simulator and install build
+              if: env.RUN_MAESTRO == 'true'
+              run: |
+                  xcrun simctl boot "$SIMULATOR_ID" || true
+                  xcrun simctl bootstatus "$SIMULATOR_ID" -b
+                  xcrun simctl install "$SIMULATOR_ID" ios/build/Build/Products/Debug-iphonesimulator/NavigatorApp.app
+
+            - name: Install Maestro CLI
+              if: env.RUN_MAESTRO == 'true'
+              run: |
+                  curl -Ls "https://get.maestro.mobile.dev" | bash
+                  echo "$HOME/.maestro/bin" >> $GITHUB_PATH
+
+            - name: Run Maestro smoke test
+              if: env.RUN_MAESTRO == 'true'
+              run: maestro test .maestro/smoke.yaml
 
             - name: Upload iOS build artifacts
               uses: actions/upload-artifact@v4
@@ -339,7 +364,7 @@ jobs:
             - name: Create .env file
               run: |
                   echo "APP_LINK_PREFIX=${{ secrets.APP_LINK_PREFIX }}" > .env
-                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" > .env
+                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" >> .env
                   echo "GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_API_KEY }}" >> .env
                   echo "FACEBOOK_APP_ID=${{ secrets.FACEBOOK_APP_ID }}" >> .env
                   echo "FACEBOOK_CLIENT_TOKEN=${{ secrets.FACEBOOK_CLIENT_TOKEN }}" >> .env
@@ -408,7 +433,7 @@ jobs:
             - name: Create .env file
               run: |
                   echo "APP_LINK_PREFIX=${{ secrets.APP_LINK_PREFIX }}" > .env
-                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" > .env
+                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" >> .env
                   echo "GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_API_KEY }}" >> .env
                   echo "FACEBOOK_APP_ID=${{ secrets.FACEBOOK_APP_ID }}" >> .env
                   echo "FACEBOOK_CLIENT_TOKEN=${{ secrets.FACEBOOK_CLIENT_TOKEN }}" >> .env

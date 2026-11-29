@@ -56,6 +56,8 @@
 	<false/>
 	<key>GIDClientID</key>
 	<string>$(GOOGLE_IOS_CLIENT_ID)</string>
+	<key>GMSApiKey</key>
+	<string>$(GOOGLE_MAPS_API_KEY)</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>qpaywallet</string>
@@ -132,6 +134,8 @@
 	</dict>
 	<key>NSContactsUsageDescription</key>
 	<string>This app may need to access your contacts for sharing</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>beeSure LVA uses Face ID to securely verify your identity when signing in.</string>
 	<key>NSLocalUsageDescription</key>
 	<string>This app requires access to send you notifications about order status updates and other important information.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
