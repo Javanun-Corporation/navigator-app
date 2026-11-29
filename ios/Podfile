@@ -13,6 +13,12 @@ node_require('react-native-permissions/scripts/setup.rb')
 # VisionCameraFaceDetector (GoogleMLKit/FaceDetection 7.0.0) requires iOS 15.5+,
 # higher than React Native's own min_ios_version_supported for 0.77.
 platform :ios, [min_ios_version_supported, '15.5'].max_by { |v| Gem::Version.new(v) }
+
+# GoogleSignIn 9.x (pulled in by @react-native-google-signin/google-signin 16.x)
+# depends on Swift pods (AppCheckCore, GoogleUtilities, RecaptchaInterop) that
+# don't define modules, which static-library linking requires to import from Swift.
+use_modular_headers!
+
 prepare_react_native_project!
 
 # Permissions handlers
