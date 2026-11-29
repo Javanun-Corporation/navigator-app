@@ -10,7 +10,9 @@ end
 node_require('react-native/scripts/react_native_pods.rb')
 node_require('react-native-permissions/scripts/setup.rb')
 
-platform :ios, min_ios_version_supported
+# VisionCameraFaceDetector (GoogleMLKit/FaceDetection 7.0.0) requires iOS 15.5+,
+# higher than React Native's own min_ios_version_supported for 0.77.
+platform :ios, [min_ios_version_supported, '15.5'].max_by { |v| Gem::Version.new(v) }
 prepare_react_native_project!
 
 # Permissions handlers
