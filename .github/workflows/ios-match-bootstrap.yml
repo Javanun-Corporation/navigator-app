@@ -1,0 +1,34 @@
+name: iOS Match Bootstrap
+
+# One-off, manually-triggered job. Run this whenever the Apple distribution
+# certificate / provisioning profile for com.javanun.lva needs to be created
+# or regenerated (first-time setup, or after expiry/revocation) in the
+# private ios-certs match storage repo. Everyday CI builds only ever read
+# these certs (readonly: true in ios/fastlane/Matchfile) — this workflow is
+# the only place that generates/writes them.
+on:
+    workflow_dispatch: {}
+
+jobs:
+    bootstrap-match:
+        runs-on: macos-latest
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v4
+
+            - name: Set up Ruby and install Fastlane
+              run: |
+                  bundle install
+
+            - name: Generate or sync Apple distribution certificate and profile
+              env:
+                  APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+                  APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+                  APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+                  APP_STORE_CONNECT_API_KEY_CONTENT: ${{ secrets.APP_STORE_CONNECT_API_KEY_CONTENT }}
+                  MATCH_GIT_URL: ${{ secrets.MATCH_GIT_URL }}
+                  MATCH_GIT_BASIC_AUTHORIZATION: ${{ secrets.MATCH_GIT_BASIC_AUTHORIZATION }}
+                  MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+              run: |
+                  cd ios
+                  bundle exec fastlane ios bootstrap_certificates
