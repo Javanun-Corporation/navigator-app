@@ -52,8 +52,10 @@ jobs:
 
             - name: Create .env file
               run: |
-                  echo "APP_LINK_PREFIX=${{ secrets.APP_LINK_PREFIX }}" > .env
-                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" > .env
+                  echo "APP_NAME=beeSure LVA" > .env
+                  echo "APP_IDENTIFIER=com.javanun.lva" >> .env
+                  echo "APP_LINK_PREFIX=${{ secrets.APP_LINK_PREFIX }}" >> .env
+                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" >> .env
                   echo "GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_API_KEY }}" >> .env
                   echo "FACEBOOK_APP_ID=${{ secrets.FACEBOOK_APP_ID }}" >> .env
                   echo "FACEBOOK_CLIENT_TOKEN=${{ secrets.FACEBOOK_CLIENT_TOKEN }}" >> .env
@@ -103,8 +105,10 @@ jobs:
 
             - name: Create .env file
               run: |
-                  echo "APP_LINK_PREFIX=${{ secrets.APP_LINK_PREFIX }}" > .env
-                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" > .env
+                  echo "APP_NAME=beeSure LVA" > .env
+                  echo "APP_IDENTIFIER=com.javanun.lva" >> .env
+                  echo "APP_LINK_PREFIX=${{ secrets.APP_LINK_PREFIX }}" >> .env
+                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" >> .env
                   echo "GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_API_KEY }}" >> .env
                   echo "FACEBOOK_APP_ID=${{ secrets.FACEBOOK_APP_ID }}" >> .env
                   echo "FACEBOOK_CLIENT_TOKEN=${{ secrets.FACEBOOK_CLIENT_TOKEN }}" >> .env
@@ -214,6 +218,11 @@ jobs:
             - name: Checkout code
               uses: actions/checkout@v4
 
+            # TODO: once this job is first green, pin this to the exact Xcode
+            # version the run used (Setup Xcode step logs it) instead of
+            # latest-stable — react-native is on a 0.77 release candidate and
+            # an unannounced Xcode bump on GitHub's runner image could break
+            # the build silently.
             - name: Setup Xcode
               uses: maxim-lobanov/setup-xcode@v1
               with:
@@ -246,8 +255,10 @@ jobs:
 
             - name: Create .env file
               run: |
-                  echo "APP_LINK_PREFIX=${{ secrets.APP_LINK_PREFIX }}" > .env
-                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" > .env
+                  echo "APP_NAME=beeSure LVA" > .env
+                  echo "APP_IDENTIFIER=com.javanun.lva" >> .env
+                  echo "APP_LINK_PREFIX=${{ secrets.APP_LINK_PREFIX }}" >> .env
+                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" >> .env
                   echo "GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_API_KEY }}" >> .env
                   echo "FACEBOOK_APP_ID=${{ secrets.FACEBOOK_APP_ID }}" >> .env
                   echo "FACEBOOK_CLIENT_TOKEN=${{ secrets.FACEBOOK_CLIENT_TOKEN }}" >> .env
@@ -289,9 +300,12 @@ jobs:
                   if [ -n "$SIMULATOR_ID" ]; then
                       echo "Using iPhone simulator ID: $SIMULATOR_ID"
                       DESTINATION="id=$SIMULATOR_ID"
+                      echo "SIMULATOR_ID=$SIMULATOR_ID" >> $GITHUB_ENV
+                      echo "RUN_MAESTRO=true" >> $GITHUB_ENV
                   else
                       echo "No iPhone simulator found, trying generic iOS Simulator destination"
                       DESTINATION="generic/platform=iOS Simulator"
+                      echo "RUN_MAESTRO=false" >> $GITHUB_ENV
                   fi
 
                   echo "Building with destination: $DESTINATION"
@@ -304,6 +318,23 @@ jobs:
                     -derivedDataPath build \
                     -allowProvisioningUpdates \
                     build
+
+            - name: Boot simulator and install build
+              if: env.RUN_MAESTRO == 'true'
+              run: |
+                  xcrun simctl boot "$SIMULATOR_ID" || true
+                  xcrun simctl bootstatus "$SIMULATOR_ID" -b
+                  xcrun simctl install "$SIMULATOR_ID" ios/build/Build/Products/Debug-iphonesimulator/NavigatorApp.app
+
+            - name: Install Maestro CLI
+              if: env.RUN_MAESTRO == 'true'
+              run: |
+                  curl -Ls "https://get.maestro.mobile.dev" | bash
+                  echo "$HOME/.maestro/bin" >> $GITHUB_PATH
+
+            - name: Run Maestro smoke test
+              if: env.RUN_MAESTRO == 'true'
+              run: maestro test .maestro/smoke.yaml
 
             - name: Upload iOS build artifacts
               uses: actions/upload-artifact@v4
@@ -338,8 +369,10 @@ jobs:
 
             - name: Create .env file
               run: |
-                  echo "APP_LINK_PREFIX=${{ secrets.APP_LINK_PREFIX }}" > .env
-                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" > .env
+                  echo "APP_NAME=beeSure LVA" > .env
+                  echo "APP_IDENTIFIER=com.javanun.lva" >> .env
+                  echo "APP_LINK_PREFIX=${{ secrets.APP_LINK_PREFIX }}" >> .env
+                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" >> .env
                   echo "GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_API_KEY }}" >> .env
                   echo "FACEBOOK_APP_ID=${{ secrets.FACEBOOK_APP_ID }}" >> .env
                   echo "FACEBOOK_CLIENT_TOKEN=${{ secrets.FACEBOOK_CLIENT_TOKEN }}" >> .env
@@ -365,17 +398,39 @@ jobs:
                   path: ~/.gradle/caches
                   key: ${{ runner.os }}-gradle-caches-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
 
-            - name: Build Android Release APK
+            - name: Decode Android upload keystore
+              env:
+                  ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+              run: |
+                  echo "$ANDROID_UPLOAD_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+                  echo "ANDROID_NAVIGATOR_APP_UPLOAD_STORE_FILE=upload-keystore.jks" >> $GITHUB_ENV
+                  echo "ANDROID_NAVIGATOR_APP_UPLOAD_STORE_PASSWORD=${{ secrets.ANDROID_NAVIGATOR_APP_UPLOAD_STORE_PASSWORD }}" >> $GITHUB_ENV
+                  echo "ANDROID_NAVIGATOR_APP_UPLOAD_KEY_ALIAS=${{ secrets.ANDROID_NAVIGATOR_APP_UPLOAD_KEY_ALIAS }}" >> $GITHUB_ENV
+                  echo "ANDROID_NAVIGATOR_APP_UPLOAD_KEY_PASSWORD=${{ secrets.ANDROID_NAVIGATOR_APP_UPLOAD_KEY_PASSWORD }}" >> $GITHUB_ENV
+
+            - name: Build Android Release AAB
               run: |
                   cd android
-                  ./gradlew clean assembleRelease --no-daemon --stacktrace
+                  ./gradlew clean bundleRelease --no-daemon --stacktrace
 
-            - name: Upload Android Release APK
+            - name: Upload Android Release AAB
               uses: actions/upload-artifact@v4
               with:
-                  name: android-release-apk
-                  path: android/app/build/outputs/apk/release/app-release.apk
+                  name: android-release-aab
+                  path: android/app/build/outputs/bundle/release/app-release.aab
                   retention-days: 90
+
+            - name: Write Play Console service account key
+              run: |
+                  echo "${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}" > android/play-service-account.json
+
+            - name: Install Ruby gems (Fastlane)
+              run: bundle install
+
+            - name: Deploy to Play Internal Testing
+              run: |
+                  cd android
+                  bundle exec fastlane deploy_internal
 
     ios_release:
         runs-on: macos-latest
@@ -407,8 +462,10 @@ jobs:
 
             - name: Create .env file
               run: |
-                  echo "APP_LINK_PREFIX=${{ secrets.APP_LINK_PREFIX }}" > .env
-                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" > .env
+                  echo "APP_NAME=beeSure LVA" > .env
+                  echo "APP_IDENTIFIER=com.javanun.lva" >> .env
+                  echo "APP_LINK_PREFIX=${{ secrets.APP_LINK_PREFIX }}" >> .env
+                  echo "FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY }}" >> .env
                   echo "GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_API_KEY }}" >> .env
                   echo "FACEBOOK_APP_ID=${{ secrets.FACEBOOK_APP_ID }}" >> .env
                   echo "FACEBOOK_CLIENT_TOKEN=${{ secrets.FACEBOOK_CLIENT_TOKEN }}" >> .env
@@ -425,24 +482,28 @@ jobs:
                       ~/.cocoapods
                   key: ${{ runner.os }}-pods-${{ hashFiles('**/Podfile.lock') }}
 
-            - name: Install CocoaPods
-              run: |
-                  sudo gem install cocoapods
-                  cd ios && pod install --repo-update
+            - name: Install Ruby gems (CocoaPods + Fastlane)
+              run: bundle install
 
-            - name: Build iOS Release Archive
+            - name: Install CocoaPods
+              run: cd ios && bundle exec pod install --repo-update
+
+            - name: Deploy to TestFlight
+              env:
+                  APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+                  APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+                  APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+                  APP_STORE_CONNECT_API_KEY_CONTENT: ${{ secrets.APP_STORE_CONNECT_API_KEY_CONTENT }}
+                  MATCH_GIT_URL: ${{ secrets.MATCH_GIT_URL }}
+                  MATCH_GIT_BASIC_AUTHORIZATION: ${{ secrets.MATCH_GIT_BASIC_AUTHORIZATION }}
+                  MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
               run: |
                   cd ios
-                  xcodebuild -workspace NavigatorApp.xcworkspace \
-                    -scheme NavigatorApp \
-                    -configuration Release \
-                    -archivePath build/NavigatorApp.xcarchive \
-                    -allowProvisioningUpdates \
-                    archive
+                  bundle exec fastlane deploy_testflight
 
-            - name: Upload iOS Release Archive
+            - name: Upload iOS Release IPA
               uses: actions/upload-artifact@v4
               with:
-                  name: ios-release-archive
-                  path: ios/build/NavigatorApp.xcarchive
+                  name: ios-release-ipa
+                  path: ios/build/NavigatorApp.ipa
                   retention-days: 90

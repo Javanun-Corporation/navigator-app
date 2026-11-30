@@ -10,7 +10,15 @@ end
 node_require('react-native/scripts/react_native_pods.rb')
 node_require('react-native-permissions/scripts/setup.rb')
 
-platform :ios, min_ios_version_supported
+# VisionCameraFaceDetector (GoogleMLKit/FaceDetection 7.0.0) requires iOS 15.5+,
+# higher than React Native's own min_ios_version_supported for 0.77.
+platform :ios, [min_ios_version_supported, '15.5'].max_by { |v| Gem::Version.new(v) }
+
+# GoogleSignIn 9.x (pulled in by @react-native-google-signin/google-signin 16.x)
+# depends on Swift pods (AppCheckCore, GoogleUtilities, RecaptchaInterop) that
+# don't define modules, which static-library linking requires to import from Swift.
+use_modular_headers!
+
 prepare_react_native_project!
 
 # Permissions handlers
@@ -57,6 +65,15 @@ target 'NavigatorApp' do
       target.build_configurations.each do |config|
         if config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'].to_f < 12.0
           config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '12.0'
+        end
+
+        # fmt 11.0.2 (pinned by RCT-Folly on RN 0.77) uses FMT_STRING(...)
+        # consteval call sites that Apple Clang 21 (Xcode 26+) rejects as
+        # non-constant-expressions. Building fmt against C++17 skips that
+        # consteval path entirely (fmt falls back to runtime format-string
+        # checks). Safe to drop once RN bundles fmt >= 12.1.0.
+        if target.name == 'fmt'
+          config.build_settings['CLANG_CXX_LANGUAGE_STANDARD'] = 'gnu++17'
         end
       end
     end
