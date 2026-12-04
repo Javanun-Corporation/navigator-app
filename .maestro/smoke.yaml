@@ -1,0 +1,7 @@
+appId: com.javanun.lva
+---
+- launchApp
+- assertVisible:
+    text: ".*"
+    timeout: 30000
+- takeScreenshot: boot-smoke-test
