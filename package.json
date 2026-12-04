@@ -99,7 +99,7 @@
         "react-native-signature-canvas": "^4.7.2",
         "react-native-snap-carousel": "^3.9.1",
         "react-native-super-grid": "^6.0.1",
-        "react-native-svg": "^15.10.1",
+        "react-native-svg": "15.15.0",
         "react-native-vector-icons": "^10.3.0",
         "react-native-vision-camera": "^4.6.4",
         "react-native-vision-camera-face-detector": "1.9.1",
