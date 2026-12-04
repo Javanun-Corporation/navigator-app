@@ -323,8 +323,25 @@ jobs:
               if: env.RUN_MAESTRO == 'true'
               run: |
                   xcrun simctl boot "$SIMULATOR_ID" || true
-                  xcrun simctl bootstatus "$SIMULATOR_ID" -b
+
+                  # bootstatus -b can return a misleading terminal code before the
+                  # simulator is actually ready (seen as Status=4294967295 instead
+                  # of the normal Status=3/Booted) which led simctl install to run
+                  # too early and the later `maestro launchApp` to fail with
+                  # FBSOpenApplicationServiceErrorDomain code=4. Poll simctl's own
+                  # device state string instead of trusting that exit code.
+                  for i in $(seq 1 30); do
+                      if xcrun simctl list devices | grep "$SIMULATOR_ID" | grep -q "(Booted)"; then
+                          echo "Simulator is booted"
+                          break
+                      fi
+                      sleep 2
+                  done
+
                   xcrun simctl install "$SIMULATOR_ID" ios/build/Build/Products/Debug-iphonesimulator/NavigatorApp.app
+
+                  # Give SpringBoard a moment to settle before Maestro launches the app.
+                  sleep 10
 
             - name: Install Maestro CLI
               if: env.RUN_MAESTRO == 'true'
