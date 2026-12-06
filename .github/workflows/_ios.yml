@@ -50,8 +50,9 @@ jobs:
             - name: Install CocoaPods
               run: |
                   bundle install
-                  cd ios && bundle exec pod update GoogleSignIn RNGoogleSignin --repo-update
+                  cd ios && rm -f Podfile.lock && bundle exec pod install --repo-update
             - name: Upload the regenerated Podfile.lock (temporary)
+              if: always()
               uses: actions/upload-artifact@v4
               with:
                   name: podfile-lock
