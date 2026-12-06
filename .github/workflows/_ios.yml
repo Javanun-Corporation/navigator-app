@@ -18,7 +18,7 @@ permissions:
 jobs:
     ios:
         name: ios (${{ inputs.mode }})
-        runs-on: macos-15
+        runs-on: macos-latest
         timeout-minutes: 60
         steps:
             - name: Refuse release mode
@@ -31,7 +31,7 @@ jobs:
 
             - uses: maxim-lobanov/setup-xcode@v1
               with:
-                  xcode-version: '16.4'
+                  xcode-version: latest-stable
 
             - uses: actions/setup-node@v5
               with:
