@@ -14,11 +14,6 @@ node_require('react-native-permissions/scripts/setup.rb')
 # higher than React Native's own min_ios_version_supported for 0.77.
 platform :ios, [min_ios_version_supported, '15.5'].max_by { |v| Gem::Version.new(v) }
 
-# GoogleSignIn 9.x (pulled in by @react-native-google-signin/google-signin 16.x)
-# depends on Swift pods (AppCheckCore, GoogleUtilities, RecaptchaInterop) that
-# don't define modules, which static-library linking requires to import from Swift.
-use_modular_headers!
-
 prepare_react_native_project!
 
 # Permissions handlers
@@ -45,6 +40,16 @@ target 'NavigatorApp' do
 
   # React Native Maps dependencies
   pod 'react-native-google-maps', :path => '../node_modules/react-native-maps'
+
+  # GoogleSignIn 9.x (pulled in by @react-native-google-signin/google-signin 16.x)
+  # depends on these Swift pods, which don't define modules themselves — needed
+  # to import them from Swift when building as static libraries. Scoped to just
+  # these pods (rather than a global use_modular_headers!) because applying it
+  # globally collides with React Native's own non-modular module maps and fails
+  # with "Redefinition of module 'ReactCommon'".
+  pod 'GoogleUtilities', :modular_headers => true
+  pod 'RecaptchaInterop', :modular_headers => true
+  pod 'AppCheckCore', :modular_headers => true
 
   use_react_native!(
     :path => config[:reactNativePath],
