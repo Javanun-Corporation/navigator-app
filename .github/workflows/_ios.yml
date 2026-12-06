@@ -1,0 +1,65 @@
+name: _ios
+# iOS target. `check` builds an unsigned simulator app with no secrets. `release` arrives in phase 2 (Task 23).
+on:
+    workflow_call:
+        inputs:
+            mode:
+                description: check or release
+                type: string
+                required: true
+            environment:
+                type: string
+                required: false
+                default: ''
+
+permissions:
+    contents: read
+
+jobs:
+    ios:
+        name: ios (${{ inputs.mode }})
+        runs-on: macos-latest
+        timeout-minutes: 60
+        steps:
+            - name: Refuse release mode
+              if: inputs.mode != 'check'
+              run: |
+                  echo "::error::release mode arrives in phase 2"
+                  exit 1
+
+            - uses: actions/checkout@v5
+
+            - uses: maxim-lobanov/setup-xcode@v1
+              with:
+                  xcode-version: latest-stable
+
+            - uses: actions/setup-node@v5
+              with:
+                  node-version: '20'
+                  cache: yarn
+
+            - name: Install dependencies
+              run: yarn install --frozen-lockfile
+
+            - name: Create .env
+              run: |
+                  cp .env.example .env
+                  sed -i '' '/^APP_IDENTIFIER=/d' .env
+                  echo "APP_IDENTIFIER=io.fleetbase.navigator" >> .env
+
+            - name: Install CocoaPods
+              run: |
+                  bundle install
+                  cd ios && bundle exec pod install --repo-update
+
+            - name: Build for the simulator
+              run: |
+                  cd ios
+                  xcodebuild -workspace NavigatorApp.xcworkspace \
+                    -scheme NavigatorApp \
+                    -configuration Debug \
+                    -sdk iphonesimulator \
+                    -destination 'generic/platform=iOS Simulator' \
+                    -derivedDataPath build \
+                    CODE_SIGNING_ALLOWED=NO \
+                    build
