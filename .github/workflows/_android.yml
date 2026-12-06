@@ -1,0 +1,83 @@
+name: _android
+# Android target. `check` builds a debug APK with no secrets. `release` arrives in phase 2 (Task 23).
+on:
+    workflow_call:
+        inputs:
+            mode:
+                description: check or release
+                type: string
+                required: true
+            environment:
+                type: string
+                required: false
+                default: ''
+
+permissions:
+    contents: read
+
+jobs:
+    android:
+        name: android (${{ inputs.mode }})
+        runs-on: ubuntu-latest
+        timeout-minutes: 60
+        steps:
+            - name: Refuse release mode
+              if: inputs.mode != 'check'
+              run: |
+                  echo "::error::release mode arrives in phase 2"
+                  exit 1
+
+            - uses: actions/checkout@v5
+
+            - uses: actions/setup-node@v5
+              with:
+                  node-version: '20'
+                  cache: yarn
+
+            # The lockfile is yarn v1 and the project pins no yarn 3, so the runner's yarn 1 installs it.
+            - name: Install dependencies
+              run: yarn install --frozen-lockfile
+
+            - uses: actions/setup-java@v5
+              with:
+                  distribution: temurin
+                  java-version: '21'
+
+            - uses: gradle/actions/setup-gradle@v5
+
+            - name: Create .env
+              run: |
+                  cp .env.example .env
+                  sed -i '/^APP_IDENTIFIER=/d' .env
+                  echo "APP_IDENTIFIER=io.fleetbase.navigator" >> .env
+
+            # Placeholder so fork pull requests build without secrets. It lives only in this job and is never used for a release.
+            - name: Write placeholder google-services.json
+              run: |
+                  cat > android/app/google-services.json <<'JSON'
+                  {
+                    "project_info": {
+                      "project_number": "000000000000",
+                      "project_id": "ci-placeholder",
+                      "storage_bucket": "ci-placeholder.appspot.com"
+                    },
+                    "client": [
+                      {
+                        "client_info": {
+                          "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
+                          "android_client_info": { "package_name": "io.fleetbase.navigator" }
+                        },
+                        "oauth_client": [],
+                        "api_key": [{ "current_key": "ci-placeholder" }],
+                        "services": { "appinvite_service": { "other_platform_oauth_client": [] } }
+                      }
+                    ],
+                    "configuration_version": "1"
+                  }
+                  JSON
+
+            - name: Build debug APK
+              run: |
+                  cd android
+                  chmod +x ./gradlew
+                  ./gradlew assembleDebug --no-daemon

@@ -1,0 +1,102 @@
+name: ci
+on:
+    pull_request:
+    workflow_dispatch:
+
+concurrency:
+    group: ci-pr-${{ github.event.pull_request.number || github.run_id }}
+    cancel-in-progress: true
+
+permissions:
+    contents: read
+    pull-requests: read
+
+jobs:
+    changes:
+        runs-on: ubuntu-latest
+        outputs:
+            js: ${{ steps.out.outputs.js }}
+            android: ${{ steps.out.outputs.android }}
+            ios: ${{ steps.out.outputs.ios }}
+        steps:
+            - uses: actions/checkout@v5
+            # `every` makes the negated patterns exclude android/, ios/ and docs instead of matching everything else.
+            - uses: dorny/paths-filter@v3
+              id: filter-js
+              with:
+                  predicate-quantifier: every
+                  filters: |
+                      js:
+                        - '**'
+                        - '!android/**'
+                        - '!ios/**'
+                        - '!docs/**'
+                        - '!**/*.md'
+            - uses: dorny/paths-filter@v3
+              id: filter
+              with:
+                  filters: |
+                      android:
+                        - 'android/**'
+                        - 'package.json'
+                        - 'yarn.lock'
+                      ios:
+                        - 'ios/**'
+                        - 'Gemfile*'
+                        - 'package.json'
+                        - 'yarn.lock'
+                      workflows:
+                        - '.github/workflows/**'
+            - name: Combine
+              id: out
+              env:
+                  ALL: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.workflows == 'true' }}
+                  JS: ${{ steps.filter-js.outputs.js }}
+                  ANDROID: ${{ steps.filter.outputs.android }}
+                  IOS: ${{ steps.filter.outputs.ios }}
+              run: |
+                  for v in js android ios; do
+                    upper=$(echo "$v" | tr '[:lower:]' '[:upper:]')
+                    val="${!upper}"
+                    if [ "$ALL" = "true" ]; then val=true; fi
+                    echo "$v=$val" >> "$GITHUB_OUTPUT"
+                  done
+
+    test:
+        needs: changes
+        if: needs.changes.outputs.js == 'true' || needs.changes.outputs.android == 'true' || needs.changes.outputs.ios == 'true'
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v5
+            - uses: actions/setup-node@v5
+              with:
+                  node-version: '20'
+                  cache: yarn
+            # The lockfile is yarn v1 and the project pins no yarn 3, so the runner's yarn 1 installs it.
+            - run: yarn install --frozen-lockfile
+            - run: yarn test --ci
+
+    android:
+        needs: changes
+        if: vars.ANDROID_ENABLED != 'false' && (needs.changes.outputs.android == 'true' || needs.changes.outputs.js == 'true')
+        uses: ./.github/workflows/_android.yml
+        with:
+            mode: check
+
+    ios:
+        needs: changes
+        if: vars.IOS_ENABLED != 'false' && (needs.changes.outputs.ios == 'true' || needs.changes.outputs.js == 'true')
+        uses: ./.github/workflows/_ios.yml
+        with:
+            mode: check
+
+    ci:
+        needs: [changes, test, android, ios]
+        if: always()
+        runs-on: ubuntu-latest
+        steps:
+            - name: Fail when any job failed or was cancelled (skipped counts as passed)
+              if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+              run: |
+                  echo "::error::a required job did not pass"
+                  exit 1
