@@ -93,3 +93,4 @@ navigator.config.js
 .tamagui
 vendor
 *.pxd
+android/play-service-account.json

@@ -1,5 +1,7 @@
 name: _ios
-# iOS target. `check` builds an unsigned simulator app with no secrets. `release` arrives in phase 2 (Task 23).
+# iOS target. `check` builds an unsigned simulator app with no secrets. `release` signs with fastlane match and uploads to TestFlight
+# (and submits to the App Store when IOS_DESTINATION is appstore). Gated by IOS_ENABLED in deploy.yml.
+# This repository is public: release runs only for a push to dev, test or live (deploy.yml), never for a pull request or a fork.
 on:
     workflow_call:
         inputs:
@@ -16,17 +18,21 @@ permissions:
     contents: read
 
 jobs:
-    ios:
-        name: ios (${{ inputs.mode }})
+    refuse:
+        name: ios (refused)
+        if: inputs.mode != 'check' && !(inputs.mode == 'release' && github.event_name == 'push' && github.repository == 'Javanun-Corporation/navigator-app' && contains(fromJSON('["dev","test","live"]'), inputs.environment))
+        runs-on: ubuntu-latest
+        steps:
+            - run: |
+                  echo "::error::release runs only for a push to dev, test or live in Javanun-Corporation/navigator-app (mode=${{ inputs.mode }}, event=${{ github.event_name }}, environment=${{ inputs.environment }})"
+                  exit 1
+
+    check:
+        name: ios (check)
+        if: inputs.mode == 'check'
         runs-on: macos-latest
         timeout-minutes: 60
         steps:
-            - name: Refuse release mode
-              if: inputs.mode != 'check'
-              run: |
-                  echo "::error::release mode arrives in phase 2"
-                  exit 1
-
             - uses: actions/checkout@v5
 
             - uses: maxim-lobanov/setup-xcode@v1
@@ -52,6 +58,12 @@ jobs:
                   bundle install
                   cd ios && bundle exec pod install --repo-update
 
+            # Parses the Fastfile so a broken lane fails on the pull request, not on the first release.
+            - name: Parse the fastlane lanes
+              run: |
+                  cd ios
+                  bundle exec fastlane lanes
+
             - name: Build for the simulator
               run: |
                   cd ios
@@ -63,3 +75,128 @@ jobs:
                     -derivedDataPath build \
                     CODE_SIGNING_ALLOWED=NO \
                     build
+
+    release:
+        name: ios (release ${{ inputs.environment }})
+        if: inputs.mode == 'release' && github.event_name == 'push' && github.repository == 'Javanun-Corporation/navigator-app' && contains(fromJSON('["dev","test","live"]'), inputs.environment)
+        runs-on: macos-latest
+        timeout-minutes: 90
+        environment: ${{ inputs.environment }}
+        permissions:
+            contents: read
+            id-token: write
+        steps:
+            - uses: actions/checkout@v5
+
+            - name: Preflight
+              uses: Javanun-Corporation/ci/actions/preflight@v1
+              with:
+                  vars-json: ${{ toJSON(vars) }}
+                  required-vars: |
+                      AWS_REGION
+                      AWS_DEPLOY_ROLE_ARN
+                      APP_NAME
+                      IOS_BUNDLE_ID
+                      IOS_DESTINATION
+                      APP_LINK_PREFIX
+                      FLEETBASE_HOST
+                      DEFAULT_COORDINATES
+                      APPLE_TEAM_ID
+                      MATCH_GIT_URL
+                  secret-flags: |
+                      FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY != '' }}
+                      GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_API_KEY != '' }}
+                      APP_STORE_CONNECT_API_KEY_ID=${{ secrets.APP_STORE_CONNECT_API_KEY_ID != '' }}
+                      APP_STORE_CONNECT_API_ISSUER_ID=${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID != '' }}
+                      APP_STORE_CONNECT_API_KEY_CONTENT=${{ secrets.APP_STORE_CONNECT_API_KEY_CONTENT != '' }}
+                      MATCH_PASSWORD=${{ secrets.MATCH_PASSWORD != '' }}
+                      MATCH_GIT_BASIC_AUTHORIZATION=${{ secrets.MATCH_GIT_BASIC_AUTHORIZATION != '' }}
+
+            # Only a live deploy may submit to the App Store; dev and test stop at TestFlight.
+            - name: Check the destination
+              env:
+                  IOS_DESTINATION: ${{ vars.IOS_DESTINATION }}
+                  TARGET_ENV: ${{ inputs.environment }}
+              run: |
+                  case "$IOS_DESTINATION" in
+                    testflight) ;;
+                    appstore)
+                      if [ "$TARGET_ENV" != live ]; then
+                        echo "::error::IOS_DESTINATION is appstore in the $TARGET_ENV environment; only live may submit to the App Store"
+                        exit 1
+                      fi ;;
+                    *) echo "::error::IOS_DESTINATION must be testflight or appstore"; exit 1 ;;
+                  esac
+
+            - uses: aws-actions/configure-aws-credentials@v6
+              with:
+                  role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+                  aws-region: ${{ vars.AWS_REGION }}
+
+            - name: Read the backend URLs
+              uses: Javanun-Corporation/ci/actions/ssm-outputs@v1
+              with:
+                  environment: ${{ inputs.environment }}
+                  file: .ssm.env
+                  names: |
+                      API_URL=ApiUrl
+                      PRESIGN_API_URL=S3PresignUrl
+                      VALIDATION_COMPLETE_API_URL=ValidationCompleteUrl
+                      HANDSHAKE_API_URL=HandshakeUrl
+
+            - uses: maxim-lobanov/setup-xcode@v1
+              with:
+                  xcode-version: latest-stable
+
+            - uses: actions/setup-node@v5
+              with:
+                  node-version: '20'
+                  cache: yarn
+
+            - name: Install dependencies
+              run: yarn install --frozen-lockfile
+
+            - uses: ruby/setup-ruby@v1
+              with:
+                  ruby-version: '3.3'
+                  bundler-cache: true
+
+            - name: Write .env
+              env:
+                  APP_NAME: ${{ vars.APP_NAME }}
+                  APP_IDENTIFIER: ${{ vars.IOS_BUNDLE_ID }}
+                  APP_LINK_PREFIX: ${{ vars.APP_LINK_PREFIX }}
+                  FLEETBASE_HOST: ${{ vars.FLEETBASE_HOST }}
+                  DEFAULT_COORDINATES: ${{ vars.DEFAULT_COORDINATES }}
+                  TRAINING_MODULES_PATH: ${{ vars.TRAINING_MODULES_PATH }}
+                  TRAINING_QUIZ_PATH: ${{ vars.TRAINING_QUIZ_PATH }}
+                  TRAINING_STATUS_PATH: ${{ vars.TRAINING_STATUS_PATH }}
+                  TRAINING_QUIZ_SUBMIT_PATH: ${{ vars.TRAINING_QUIZ_SUBMIT_PATH }}
+                  PAYOUTS_PATH: ${{ vars.PAYOUTS_PATH }}
+                  FLEETBASE_KEY: ${{ secrets.FLEETBASE_KEY }}
+                  GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+                  FACEBOOK_APP_ID: ${{ secrets.FACEBOOK_APP_ID }}
+                  FACEBOOK_CLIENT_TOKEN: ${{ secrets.FACEBOOK_CLIENT_TOKEN }}
+                  GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+                  GOOGLE_IOS_CLIENT_ID: ${{ secrets.GOOGLE_IOS_CLIENT_ID }}
+              run: bash .github/scripts/write-app-env.sh
+
+            - name: Install CocoaPods
+              run: |
+                  cd ios
+                  bundle exec pod install --repo-update
+
+            - name: Sign, build and upload
+              env:
+                  IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID }}
+                  IOS_DESTINATION: ${{ vars.IOS_DESTINATION }}
+                  APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+                  MATCH_GIT_URL: ${{ vars.MATCH_GIT_URL }}
+                  APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+                  APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+                  APP_STORE_CONNECT_API_KEY_CONTENT: ${{ secrets.APP_STORE_CONNECT_API_KEY_CONTENT }}
+                  MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+                  MATCH_GIT_BASIC_AUTHORIZATION: ${{ secrets.MATCH_GIT_BASIC_AUTHORIZATION }}
+              run: |
+                  cd ios
+                  BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 1000)) bundle exec fastlane ios release

@@ -1,0 +1,18 @@
+default_platform(:android)
+
+platform :android do
+  desc "Upload the release AAB built by `./gradlew bundleRelease` to Google Play (package from ANDROID_PACKAGE, track from PLAY_TRACK)"
+  lane :upload do
+    upload_to_play_store(
+      package_name: ENV.fetch("ANDROID_PACKAGE"),
+      track: ENV.fetch("PLAY_TRACK"),
+      aab: File.expand_path("../app/build/outputs/bundle/release/app-release.aab", __dir__),
+      json_key: File.expand_path("../play-service-account.json", __dir__),
+      release_status: "completed",
+      skip_upload_metadata: true,
+      skip_upload_changelogs: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true
+    )
+  end
+end
