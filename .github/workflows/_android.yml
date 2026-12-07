@@ -49,7 +49,7 @@ jobs:
                   distribution: temurin
                   java-version: '21'
 
-            - uses: gradle/actions/setup-gradle@v5
+            - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
 
             - name: Create .env
               run: |
@@ -82,7 +82,7 @@ jobs:
                   }
                   JSON
 
-            - uses: ruby/setup-ruby@v1
+            - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
               with:
                   ruby-version: '3.3'
                   bundler-cache: true
@@ -145,7 +145,7 @@ jobs:
                     exit 1
                   fi
 
-            - uses: aws-actions/configure-aws-credentials@v6
+            - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
               with:
                   role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
                   aws-region: ${{ vars.AWS_REGION }}
@@ -174,9 +174,9 @@ jobs:
                   distribution: temurin
                   java-version: '21'
 
-            - uses: gradle/actions/setup-gradle@v5
+            - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
 
-            - uses: ruby/setup-ruby@v1
+            - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
               with:
                   ruby-version: '3.3'
                   bundler-cache: true
