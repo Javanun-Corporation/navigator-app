@@ -7,7 +7,13 @@ name: iOS Match Bootstrap
 # these certs (readonly: true in ios/fastlane/Matchfile) — this workflow is
 # the only place that generates/writes them.
 on:
-    workflow_dispatch: {}
+    workflow_dispatch:
+        inputs:
+            bundle_id:
+                description: Bundle ID to create or renew the certificate and profile for (com.javanun.lva.dev, com.javanun.lva.test or com.javanun.lva)
+                type: string
+                required: true
+                default: com.javanun.lva
 
 jobs:
     bootstrap-match:
@@ -22,11 +28,12 @@ jobs:
 
             - name: Generate or sync Apple distribution certificate and profile
               env:
-                  APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+                  IOS_BUNDLE_ID: ${{ inputs.bundle_id }}
+                  APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID || secrets.APPLE_TEAM_ID }}
                   APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
                   APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
                   APP_STORE_CONNECT_API_KEY_CONTENT: ${{ secrets.APP_STORE_CONNECT_API_KEY_CONTENT }}
-                  MATCH_GIT_URL: ${{ secrets.MATCH_GIT_URL }}
+                  MATCH_GIT_URL: ${{ vars.MATCH_GIT_URL || secrets.MATCH_GIT_URL }}
                   MATCH_GIT_BASIC_AUTHORIZATION: ${{ secrets.MATCH_GIT_BASIC_AUTHORIZATION }}
                   MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
               run: |

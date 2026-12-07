@@ -39,6 +39,49 @@ platform :ios do
     )
   end
 
+  desc "Pipeline release: sign with match for IOS_BUNDLE_ID, build, upload to TestFlight, and submit to the App Store when IOS_DESTINATION is appstore"
+  lane :release do
+    bundle_id = ENV.fetch("IOS_BUNDLE_ID")
+    destination = ENV.fetch("IOS_DESTINATION", "testflight")
+    UI.user_error!("IOS_DESTINATION must be testflight or appstore, got #{destination}") unless %w[testflight appstore].include?(destination)
+
+    match(app_identifier: bundle_id, type: "appstore", readonly: true)
+    profile = ENV["sigh_#{bundle_id}_appstore_profile-name"]
+    UI.user_error!("match did not provide a profile for #{bundle_id}") if profile.to_s.empty?
+
+    increment_build_number(build_number: ENV.fetch("BUILD_NUMBER"), xcodeproj: "NavigatorApp.xcodeproj")
+
+    build_app(
+      workspace: "NavigatorApp.xcworkspace",
+      scheme: "NavigatorApp",
+      export_method: "app-store",
+      output_directory: "build",
+      output_name: "NavigatorApp.ipa",
+      xcargs: "CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=#{ENV['APPLE_TEAM_ID']} PRODUCT_BUNDLE_IDENTIFIER=#{bundle_id} PROVISIONING_PROFILE_SPECIFIER='#{profile}'",
+      export_options: { provisioningProfiles: { bundle_id => profile } }
+    )
+
+    # An App Store submission needs the processed build, so wait for processing only on that path.
+    upload_to_testflight(
+      app_identifier: bundle_id,
+      skip_waiting_for_build_processing: destination != "appstore",
+      distribute_external: false
+    )
+
+    if destination == "appstore"
+      upload_to_app_store(
+        app_identifier: bundle_id,
+        build_number: ENV.fetch("BUILD_NUMBER"),
+        skip_binary_upload: true,
+        skip_screenshots: true,
+        skip_metadata: true,
+        force: true,
+        submit_for_review: true,
+        automatic_release: true
+      )
+    end
+  end
+
   desc "Submit the latest uploaded build for App Store review (external testers / production)"
   lane :deploy_appstore do
     upload_to_app_store(

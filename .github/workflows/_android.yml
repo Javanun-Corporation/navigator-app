@@ -1,5 +1,7 @@
 name: _android
-# Android target. `check` builds a debug APK with no secrets. `release` arrives in phase 2 (Task 23).
+# Android target. `check` builds a debug APK with no secrets. `release` builds the signed AAB and uploads it to Google Play.
+# This repository is public: release runs only for a push to dev, test or live (deploy.yml), never for a pull request or a fork,
+# and only on GitHub's own runners.
 on:
     workflow_call:
         inputs:
@@ -16,17 +18,21 @@ permissions:
     contents: read
 
 jobs:
-    android:
-        name: android (${{ inputs.mode }})
+    refuse:
+        name: android (refused)
+        if: inputs.mode != 'check' && !(inputs.mode == 'release' && github.event_name == 'push' && github.repository == 'Javanun-Corporation/navigator-app' && contains(fromJSON('["dev","test","live"]'), inputs.environment))
+        runs-on: ubuntu-latest
+        steps:
+            - run: |
+                  echo "::error::release runs only for a push to dev, test or live in Javanun-Corporation/navigator-app (mode=${{ inputs.mode }}, event=${{ github.event_name }}, environment=${{ inputs.environment }})"
+                  exit 1
+
+    check:
+        name: android (check)
+        if: inputs.mode == 'check'
         runs-on: ubuntu-latest
         timeout-minutes: 60
         steps:
-            - name: Refuse release mode
-              if: inputs.mode != 'check'
-              run: |
-                  echo "::error::release mode arrives in phase 2"
-                  exit 1
-
             - uses: actions/checkout@v5
 
             - uses: actions/setup-node@v5
@@ -76,8 +82,152 @@ jobs:
                   }
                   JSON
 
+            - uses: ruby/setup-ruby@v1
+              with:
+                  ruby-version: '3.3'
+                  bundler-cache: true
+
+            # Parses the Fastfile so a broken lane fails on the pull request, not on the first release.
+            - name: Parse the fastlane lanes
+              run: |
+                  cd android
+                  bundle exec fastlane lanes
+
             - name: Build debug APK
               run: |
                   cd android
                   chmod +x ./gradlew
                   ./gradlew assembleDebug --no-daemon
+
+    release:
+        name: android (release ${{ inputs.environment }})
+        if: inputs.mode == 'release' && github.event_name == 'push' && github.repository == 'Javanun-Corporation/navigator-app' && contains(fromJSON('["dev","test","live"]'), inputs.environment)
+        runs-on: ubuntu-latest
+        timeout-minutes: 90
+        environment: ${{ inputs.environment }}
+        permissions:
+            contents: read
+            id-token: write
+        steps:
+            - uses: actions/checkout@v5
+
+            - name: Preflight
+              uses: Javanun-Corporation/ci/actions/preflight@v1
+              with:
+                  vars-json: ${{ toJSON(vars) }}
+                  required-vars: |
+                      AWS_REGION
+                      AWS_DEPLOY_ROLE_ARN
+                      APP_NAME
+                      ANDROID_PACKAGE
+                      APP_LINK_PREFIX
+                      FLEETBASE_HOST
+                      DEFAULT_COORDINATES
+                      PLAY_TRACK
+                  secret-flags: |
+                      FLEETBASE_KEY=${{ secrets.FLEETBASE_KEY != '' }}
+                      GOOGLE_MAPS_API_KEY=${{ secrets.GOOGLE_MAPS_API_KEY != '' }}
+                      GOOGLE_SERVICES_JSON=${{ secrets.GOOGLE_SERVICES_JSON != '' }}
+                      ANDROID_UPLOAD_KEYSTORE_BASE64=${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 != '' }}
+                      ANDROID_NAVIGATOR_APP_UPLOAD_STORE_PASSWORD=${{ secrets.ANDROID_NAVIGATOR_APP_UPLOAD_STORE_PASSWORD != '' }}
+                      ANDROID_NAVIGATOR_APP_UPLOAD_KEY_ALIAS=${{ secrets.ANDROID_NAVIGATOR_APP_UPLOAD_KEY_ALIAS != '' }}
+                      ANDROID_NAVIGATOR_APP_UPLOAD_KEY_PASSWORD=${{ secrets.ANDROID_NAVIGATOR_APP_UPLOAD_KEY_PASSWORD != '' }}
+                      PLAY_STORE_SERVICE_ACCOUNT_JSON=${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON != '' }}
+
+            # Only a live deploy may reach production; dev and test stay on a testing track.
+            - name: Check the Play track
+              env:
+                  PLAY_TRACK: ${{ vars.PLAY_TRACK }}
+                  TARGET_ENV: ${{ inputs.environment }}
+              run: |
+                  if [ "$PLAY_TRACK" = production ] && [ "$TARGET_ENV" != live ]; then
+                    echo "::error::PLAY_TRACK is production in the $TARGET_ENV environment; only live may publish to production"
+                    exit 1
+                  fi
+
+            - uses: aws-actions/configure-aws-credentials@v6
+              with:
+                  role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+                  aws-region: ${{ vars.AWS_REGION }}
+
+            - name: Read the backend URLs
+              uses: Javanun-Corporation/ci/actions/ssm-outputs@v1
+              with:
+                  environment: ${{ inputs.environment }}
+                  file: .ssm.env
+                  names: |
+                      API_URL=ApiUrl
+                      PRESIGN_API_URL=S3PresignUrl
+                      VALIDATION_COMPLETE_API_URL=ValidationCompleteUrl
+                      HANDSHAKE_API_URL=HandshakeUrl
+
+            - uses: actions/setup-node@v5
+              with:
+                  node-version: '20'
+                  cache: yarn
+
+            - name: Install dependencies
+              run: yarn install --frozen-lockfile
+
+            - uses: actions/setup-java@v5
+              with:
+                  distribution: temurin
+                  java-version: '21'
+
+            - uses: gradle/actions/setup-gradle@v5
+
+            - uses: ruby/setup-ruby@v1
+              with:
+                  ruby-version: '3.3'
+                  bundler-cache: true
+
+            - name: Write .env
+              env:
+                  APP_NAME: ${{ vars.APP_NAME }}
+                  APP_IDENTIFIER: ${{ vars.ANDROID_PACKAGE }}
+                  APP_LINK_PREFIX: ${{ vars.APP_LINK_PREFIX }}
+                  FLEETBASE_HOST: ${{ vars.FLEETBASE_HOST }}
+                  DEFAULT_COORDINATES: ${{ vars.DEFAULT_COORDINATES }}
+                  TRAINING_MODULES_PATH: ${{ vars.TRAINING_MODULES_PATH }}
+                  TRAINING_QUIZ_PATH: ${{ vars.TRAINING_QUIZ_PATH }}
+                  TRAINING_STATUS_PATH: ${{ vars.TRAINING_STATUS_PATH }}
+                  TRAINING_QUIZ_SUBMIT_PATH: ${{ vars.TRAINING_QUIZ_SUBMIT_PATH }}
+                  PAYOUTS_PATH: ${{ vars.PAYOUTS_PATH }}
+                  FLEETBASE_KEY: ${{ secrets.FLEETBASE_KEY }}
+                  GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+                  FACEBOOK_APP_ID: ${{ secrets.FACEBOOK_APP_ID }}
+                  FACEBOOK_CLIENT_TOKEN: ${{ secrets.FACEBOOK_CLIENT_TOKEN }}
+                  GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+                  GOOGLE_IOS_CLIENT_ID: ${{ secrets.GOOGLE_IOS_CLIENT_ID }}
+              run: |
+                  ANDROID_VERSION_CODE=$((GITHUB_RUN_NUMBER + 1000))                   ANDROID_VERSION_NAME="$(node -p "require('./package.json').version")"                   bash .github/scripts/write-app-env.sh
+
+            - name: Write signing and store files
+              env:
+                  GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+                  PLAY_STORE_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+                  KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+              run: |
+                  printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+                  printf '%s' "$PLAY_STORE_SERVICE_ACCOUNT_JSON" > android/play-service-account.json
+                  printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload.keystore"
+                  echo "ANDROID_NAVIGATOR_APP_UPLOAD_STORE_FILE=$RUNNER_TEMP/upload.keystore" >> "$GITHUB_ENV"
+
+            - name: Build the signed AAB
+              env:
+                  ANDROID_NAVIGATOR_APP_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_NAVIGATOR_APP_UPLOAD_STORE_PASSWORD }}
+                  ANDROID_NAVIGATOR_APP_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_NAVIGATOR_APP_UPLOAD_KEY_ALIAS }}
+                  ANDROID_NAVIGATOR_APP_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_NAVIGATOR_APP_UPLOAD_KEY_PASSWORD }}
+              run: |
+                  cd android
+                  chmod +x ./gradlew
+                  ./gradlew bundleRelease --no-daemon
+
+            # No artifact is attached: this repository is public, so a run's artifacts are readable by anyone signed in to GitHub.
+            - name: Upload to Google Play
+              env:
+                  ANDROID_PACKAGE: ${{ vars.ANDROID_PACKAGE }}
+                  PLAY_TRACK: ${{ vars.PLAY_TRACK }}
+              run: |
+                  cd android
+                  bundle exec fastlane android upload

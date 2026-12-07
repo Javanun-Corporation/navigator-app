@@ -1,0 +1,92 @@
+name: deploy
+# Release builds for dev, test and live. This repository is public, so the only trigger is a push to a long-lived branch:
+# never a pull request, never a fork, and no manual dispatch. The GitHub Environment named like the branch holds the
+# variables and secrets and is the only one allowed to assume the AWS role.
+on:
+    push:
+        branches: [dev, test, live]
+
+concurrency:
+    group: deploy-${{ github.ref_name }}
+    cancel-in-progress: false
+
+permissions:
+    contents: read
+
+jobs:
+    changes:
+        if: github.repository == 'Javanun-Corporation/navigator-app'
+        runs-on: ubuntu-latest
+        outputs:
+            js: ${{ steps.out.outputs.js }}
+            android: ${{ steps.out.outputs.android }}
+            ios: ${{ steps.out.outputs.ios }}
+        steps:
+            - uses: actions/checkout@v5
+            # `every` makes the negated patterns exclude android/, ios/ and docs instead of matching everything else.
+            - uses: dorny/paths-filter@v3
+              id: filter-js
+              with:
+                  predicate-quantifier: every
+                  filters: |
+                      js:
+                        - '**'
+                        - '!android/**'
+                        - '!ios/**'
+                        - '!docs/**'
+                        - '!**/*.md'
+                        - '!.github/**'
+            - uses: dorny/paths-filter@v3
+              id: filter
+              with:
+                  filters: |
+                      android:
+                        - 'android/**'
+                        - 'package.json'
+                        - 'yarn.lock'
+                        - '.github/workflows/_android.yml'
+                        - '.github/workflows/deploy.yml'
+                        - '.github/scripts/**'
+                      ios:
+                        - 'ios/**'
+                        - 'Gemfile*'
+                        - 'package.json'
+                        - 'yarn.lock'
+                        - '.github/workflows/_ios.yml'
+                        - '.github/workflows/deploy.yml'
+                        - '.github/scripts/**'
+            - name: Combine
+              id: out
+              env:
+                  JS: ${{ steps.filter-js.outputs.js }}
+                  ANDROID: ${{ steps.filter.outputs.android }}
+                  IOS: ${{ steps.filter.outputs.ios }}
+              run: |
+                  {
+                    echo "js=$JS"
+                    echo "android=$ANDROID"
+                    echo "ios=$IOS"
+                  } >> "$GITHUB_OUTPUT"
+
+    android:
+        needs: changes
+        if: vars.ANDROID_ENABLED != 'false' && (needs.changes.outputs.android == 'true' || needs.changes.outputs.js == 'true')
+        uses: ./.github/workflows/_android.yml
+        with:
+            mode: release
+            environment: ${{ github.ref_name }}
+        # The called workflow's release job asks for an OIDC token; a caller must grant at least what the callee asks for.
+        permissions:
+            contents: read
+            id-token: write
+
+    ios:
+        needs: changes
+        if: vars.IOS_ENABLED != 'false' && (needs.changes.outputs.ios == 'true' || needs.changes.outputs.js == 'true')
+        uses: ./.github/workflows/_ios.yml
+        with:
+            mode: release
+            environment: ${{ github.ref_name }}
+        permissions:
+            contents: read
+            id-token: write

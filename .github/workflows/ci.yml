@@ -82,6 +82,11 @@ jobs:
         uses: ./.github/workflows/_android.yml
         with:
             mode: check
+        # Static: the called workflow's release job asks for an OIDC token, so the caller must allow it.
+        # `check` never requests one, and no AWS role trusts a pull request.
+        permissions:
+            contents: read
+            id-token: write
 
     ios:
         needs: changes
@@ -89,6 +94,11 @@ jobs:
         uses: ./.github/workflows/_ios.yml
         with:
             mode: check
+        # Static: the called workflow's release job asks for an OIDC token, so the caller must allow it.
+        # `check` never requests one, and no AWS role trusts a pull request.
+        permissions:
+            contents: read
+            id-token: write
 
     ci:
         needs: [changes, test, android, ios]
