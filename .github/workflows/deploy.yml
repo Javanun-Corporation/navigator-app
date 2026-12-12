@@ -75,6 +75,9 @@ jobs:
         with:
             mode: release
             environment: ${{ github.ref_name }}
+        # A reusable workflow gets no secrets unless the caller forwards them; without this,
+        # every secrets.* in _android.yml's release job resolves empty.
+        secrets: inherit
         # The called workflow's release job asks for an OIDC token; a caller must grant at least what the callee asks for.
         permissions:
             contents: read
@@ -87,6 +90,7 @@ jobs:
         with:
             mode: release
             environment: ${{ github.ref_name }}
+        secrets: inherit
         permissions:
             contents: read
             id-token: write
