@@ -69,8 +69,9 @@ jobs:
                   } >> "$GITHUB_OUTPUT"
 
     # The enable variables are read here, inside the environment: a job's `if` sees repo and org variables only, never an
-    # environment's. deployment: false keeps this job out of the environment's deployment history. The job runs no action
-    # and checks out no code, so the environment's secrets reach nothing.
+    # environment's. deployment: false keeps this job out of the environment's deployment history. The job checks out no
+    # code and runs one inline script that reads no secret. Reviewers or a wait timer added to an environment gate this
+    # job too. After a switch change, use "Re-run all jobs": a re-run of failed jobs keeps this job's earlier answer.
     plan:
         needs: changes
         runs-on: ubuntu-latest
@@ -95,8 +96,8 @@ jobs:
               run: |
                   android=false
                   ios=false
-                  if [ "$ANDROID" = true ] || [ "$JS" = true ]; then android=true; fi
-                  if [ "$IOS" = true ] || [ "$JS" = true ]; then ios=true; fi
+                  if [ "${ANDROID,,}" = true ] || [ "${JS,,}" = true ]; then android=true; fi
+                  if [ "${IOS,,}" = true ] || [ "${JS,,}" = true ]; then ios=true; fi
                   if [ "${ANDROID_ENABLED,,}" = false ]; then
                     android=false
                     echo "android is switched off for $ENVIRONMENT (ANDROID_ENABLED=false)"
