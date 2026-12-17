@@ -68,9 +68,53 @@ jobs:
                     echo "ios=$IOS"
                   } >> "$GITHUB_OUTPUT"
 
-    android:
+    # The enable variables are read here, inside the environment: a job's `if` sees repo and org variables only, never an
+    # environment's. deployment: false keeps this job out of the environment's deployment history. The job checks out no
+    # code and runs one inline script that reads no secret. Reviewers or a wait timer added to an environment gate this
+    # job too. After a switch change, use "Re-run all jobs": a re-run of failed jobs keeps this job's earlier answer.
+    plan:
         needs: changes
-        if: vars.ANDROID_ENABLED != 'false' && (needs.changes.outputs.android == 'true' || needs.changes.outputs.js == 'true')
+        runs-on: ubuntu-latest
+        environment:
+            name: ${{ github.ref_name }}
+            deployment: false
+        outputs:
+            android: ${{ steps.decide.outputs.android }}
+            ios: ${{ steps.decide.outputs.ios }}
+        steps:
+            - name: Decide
+              id: decide
+              env:
+                  ENVIRONMENT: ${{ github.ref_name }}
+                  JS: ${{ needs.changes.outputs.js }}
+                  ANDROID: ${{ needs.changes.outputs.android }}
+                  IOS: ${{ needs.changes.outputs.ios }}
+                  # Resolved environment first, then repo, then org. A target is on unless its variable is false, in any
+                  # letter case as in ci.yml.
+                  ANDROID_ENABLED: ${{ vars.ANDROID_ENABLED }}
+                  IOS_ENABLED: ${{ vars.IOS_ENABLED }}
+              run: |
+                  android=false
+                  ios=false
+                  if [ "${ANDROID,,}" = true ] || [ "${JS,,}" = true ]; then android=true; fi
+                  if [ "${IOS,,}" = true ] || [ "${JS,,}" = true ]; then ios=true; fi
+                  if [ "${ANDROID_ENABLED,,}" = false ]; then
+                    android=false
+                    echo "android is switched off for $ENVIRONMENT (ANDROID_ENABLED=false)"
+                  fi
+                  if [ "${IOS_ENABLED,,}" = false ]; then
+                    ios=false
+                    echo "ios is switched off for $ENVIRONMENT (IOS_ENABLED=false)"
+                  fi
+                  {
+                    echo "android=$android"
+                    echo "ios=$ios"
+                  } >> "$GITHUB_OUTPUT"
+                  echo "Environment $ENVIRONMENT: android=$android ios=$ios"
+
+    android:
+        needs: plan
+        if: needs.plan.outputs.android == 'true'
         uses: ./.github/workflows/_android.yml
         with:
             mode: release
@@ -84,8 +128,8 @@ jobs:
             id-token: write
 
     ios:
-        needs: changes
-        if: vars.IOS_ENABLED != 'false' && (needs.changes.outputs.ios == 'true' || needs.changes.outputs.js == 'true')
+        needs: plan
+        if: needs.plan.outputs.ios == 'true'
         uses: ./.github/workflows/_ios.yml
         with:
             mode: release
