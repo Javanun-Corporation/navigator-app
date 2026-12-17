@@ -10,3 +10,4 @@ jobs:
             - uses: Javanun-Corporation/ci/actions/branch-policy@v1
               with:
                   integration: dev
+                  prefixes: feature bugfix dependabot

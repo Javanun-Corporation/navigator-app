@@ -5,3 +5,7 @@ updates:
     target-branch: dev
     schedule:
       interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
