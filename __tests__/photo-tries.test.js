@@ -3,7 +3,7 @@ import { createTryUploader, photoTryUrl, MAX_TRY_SENDS, TRY_RETRY_DELAY_MS } fro
 const PRESIGN_URL = 'https://presign.test/';
 const TRY_URL = 'https://complete.test/photo-tries';
 const TRY = { role: 'lva_id', uri: 'file:///front-1.jpg', tryNo: 1, kept: false, check: { attempt: 1, result: 'fail_shape', faceCount: 0, width: 1920, height: 1080, ratio: 1.778 } };
-// plan: presign / put / record are lists of outcomes taken in order ('ok' when the list runs out); a presign outcome may be { status, body }.
+// plan: presign / put / record are lists of outcomes taken in order ('ok' when the list runs out); a presign or put outcome may be { status, body }.
 const makeFetch = (plan = {}) => {
     const calls = [];
     const take = (name) => (plan[name] && plan[name].length ? plan[name].shift() : 'ok');
@@ -18,7 +18,11 @@ const makeFetch = (plan = {}) => {
             const role = JSON.parse(init.body).roles[0];
             return { ok: true, json: async () => ({ presignedData: [{ role, uploadUrl: `https://s3.test/put/${minted}`, key: `reports/r/v/tries/${minted}/${role}.jpg` }] }) };
         }
-        if (url.startsWith('https://s3.test/put/')) return { ok: take('put') === 'ok' };
+        if (url.startsWith('https://s3.test/put/')) {
+            const outcome = take('put');
+            if (outcome === 'ok') return { ok: true };
+            return { ok: false, status: outcome.status || 403, text: async () => outcome.body || '' };
+        }
         if (url === TRY_URL) return { ok: take('record') === 'ok', status: 500, text: async () => '' };
         throw new Error(`unexpected url ${url}`);
     });
@@ -84,7 +88,7 @@ describe('photo tries uploader', () => {
 
     it('a refused presign logs the status and body before it throws', async () => {
         const { fetchFn } = makeFetch({ presign: [{ status: 409, body: 'nope' }] });
-        await expect(uploader(fetchFn).keyFor('lva_id', TRY.uri)).rejects.toThrow('Failed to fetch pre-signed URLs (HTTP 409).');
+        await expect(uploader(fetchFn).keyFor('lva_id', TRY.uri)).rejects.toThrow('Failed to fetch pre-signed URLs (HTTP 409): nope');
         expect(console.warn).toHaveBeenCalledWith('Presign request failed:', 409, 'nope');
     });
 
@@ -119,7 +123,40 @@ describe('photo tries uploader', () => {
         const failed = makeFetch({ presign: [{ status: 500 }] });
         await expect(uploader(failed.fetchFn).keyFor('lva_id', TRY.uri)).rejects.toThrow('Failed to fetch pre-signed URLs (HTTP 500).');
         const putRefused = makeFetch({ put: ['fail'] });
-        await expect(uploader(putRefused.fetchFn).keyFor('lva_id', TRY.uri)).rejects.toThrow('S3 Upload failed for lva_id');
+        await expect(uploader(putRefused.fetchFn).keyFor('lva_id', TRY.uri)).rejects.toThrow('S3 upload failed for lva_id (HTTP 403).');
+    });
+
+    it("a refused presign with the server's error and code rejects with the error alone", async () => {
+        const body = JSON.stringify({ error: 'Unknown role.', code: 'bad_role' });
+        const { fetchFn } = makeFetch({ presign: [{ status: 400, body }] });
+        await expect(uploader(fetchFn).keyFor('lva_id', TRY.uri)).rejects.toHaveProperty('message', 'Unknown role.');
+    });
+
+    it('a refused presign with any other reply rejects with the status and the trimmed reply', async () => {
+        const { fetchFn } = makeFetch({ presign: [{ status: 400, body: '  Unknown role: lva_id\n' }] });
+        await expect(uploader(fetchFn).keyFor('lva_id', TRY.uri)).rejects.toHaveProperty('message', 'Failed to fetch pre-signed URLs (HTTP 400): Unknown role: lva_id');
+    });
+
+    it('a refused presign with an empty reply rejects with the status alone', async () => {
+        const { fetchFn } = makeFetch({ presign: [{ status: 400, body: '' }] });
+        await expect(uploader(fetchFn).keyFor('lva_id', TRY.uri)).rejects.toHaveProperty('message', 'Failed to fetch pre-signed URLs (HTTP 400).');
+    });
+
+    it('a refused upload logs the status and reply and rejects with the role, status and reply', async () => {
+        const body = '<Error><Code>AccessDenied</Code></Error>\n';
+        const { fetchFn } = makeFetch({ put: [{ status: 403, body }] });
+        await expect(uploader(fetchFn).keyFor('lva_id', TRY.uri)).rejects.toHaveProperty('message', 'S3 upload failed for lva_id (HTTP 403): <Error><Code>AccessDenied</Code></Error>');
+        expect(console.warn).toHaveBeenCalledWith('S3 upload failed:', 403, body);
+    });
+
+    it('a refused upload cuts a long reply to 300 characters', async () => {
+        const { fetchFn } = makeFetch({ put: [{ status: 503, body: `${'a'.repeat(300)}${'b'.repeat(50)}` }] });
+        await expect(uploader(fetchFn).keyFor('lva_id', TRY.uri)).rejects.toHaveProperty('message', `S3 upload failed for lva_id (HTTP 503): ${'a'.repeat(300)}`);
+    });
+
+    it('a refused upload with an empty reply rejects with the role and status', async () => {
+        const { fetchFn } = makeFetch({ put: [{ status: 500, body: '' }] });
+        await expect(uploader(fetchFn).keyFor('lva_id', TRY.uri)).rejects.toHaveProperty('message', 'S3 upload failed for lva_id (HTTP 500).');
     });
 
     it('keyFor uploads a photo it never saw and records no try', async () => {
