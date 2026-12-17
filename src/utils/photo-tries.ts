@@ -15,6 +15,10 @@ export const TRY_REQUEST_TIMEOUT_MS = 30000;
 
 export const photoTryUrl = (validationCompleteUrl: string): string => `${validationCompleteUrl.replace(/\/+$/, '')}/photo-tries`;
 
+// A failed request's reply can be a whole HTML or XML error page, so an error message carries only its start.
+const MAX_ERROR_REPLY_CHARS = 300;
+const errorReply = (bodyText: string): string => bodyText.trim().slice(0, MAX_ERROR_REPLY_CHARS);
+
 // own is true while the upload in flight is one keyFor started, which has no time limit.
 type UploadState = { key: string | null; uploading: Promise<string> | null; own: boolean };
 
@@ -56,7 +60,8 @@ export const createTryUploader = (config: {
                 if (!res.ok) {
                     const bodyText = await res.text().catch(() => '');
                     console.warn('Presign request failed:', res.status, bodyText);
-                    throw new Error(serverErrorMessage(bodyText) || `Failed to fetch pre-signed URLs (HTTP ${res.status}).`);
+                    const reply = errorReply(bodyText);
+                    throw new Error(serverErrorMessage(bodyText) || `Failed to fetch pre-signed URLs (HTTP ${res.status})${reply ? `: ${reply}` : '.'}`);
                 }
                 const { presignedData } = await res.json();
                 return presignedData.find((p: { role: string }) => p.role === role);
@@ -67,10 +72,19 @@ export const createTryUploader = (config: {
             throw new Error(`Missing photo or presigned URL for ${role}.`);
         }
         const blob = await request(uri, {}, (res) => res.blob(), bounded);
-        const putOk = await request(presigned.uploadUrl, { method: 'PUT', body: blob, headers: { 'Content-Type': blob.type || 'image/jpeg' } }, async (res) => res.ok, bounded);
-        if (!putOk) {
-            throw new Error(`S3 Upload failed for ${role}`);
-        }
+        await request(
+            presigned.uploadUrl,
+            { method: 'PUT', body: blob, headers: { 'Content-Type': blob.type || 'image/jpeg' } },
+            async (res) => {
+                if (!res.ok) {
+                    const bodyText = await res.text().catch(() => '');
+                    console.warn('S3 upload failed:', res.status, bodyText);
+                    const reply = errorReply(bodyText);
+                    throw new Error(`S3 upload failed for ${role} (HTTP ${res.status})${reply ? `: ${reply}` : '.'}`);
+                }
+            },
+            bounded
+        );
         return presigned.key;
     };
 
