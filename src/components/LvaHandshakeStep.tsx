@@ -7,6 +7,7 @@ import LoadingOverlay from './LoadingOverlay';
 import QrCodeScanner from './QrCodeScanner';
 import { toast } from '../utils/toast';
 import { DEFAULT_PHOTO_MAX_ATTEMPTS, formatCode, handshakeOutcome, handshakeUrl, isBeeSureQr, mergeHandshakeState, normaliseHandshakeInput, photoMaxAttemptsFrom, validationIdFromOrderToken } from '../utils/beesure-handshake';
+import { NOTHING_ASKED, ratingSettingsFrom, surveyQuestionsFrom } from '../utils/lva-rating';
 
 // Step 0 of the validation wizard: BeeSure's half of the mutual QR handshake. The LVA shows their code and QR, takes the customer's code by scan or typing through HandshakeHandler (GET lva-code, POST lva-scan), and goes on to the photos once both sides have scanned (Met). There is no skip.
 
@@ -30,10 +31,13 @@ type Source = 'entry' | 'poll' | 'scan';
 
 type Phase = 'loading' | 'blocked' | 'panel' | 'failed';
 
+// Everything the server's state answer hands to the wizard: the photo attempt limit, the six Survey question states, and the rating settings.
+export type WizardSettings = { photoMaxAttempts: number; surveyQuestions: Record<string, string>; ratingRequired: boolean; ratingConfirmButton: boolean };
+
 type LvaHandshakeStepProps = {
     orderToken: string | null;
     driverId: string | null;
-    onDone: (photoMaxAttempts: number) => void;
+    onDone: (settings: WizardSettings) => void;
     onLeave: () => void;
 };
 
@@ -62,6 +66,7 @@ export default function LvaHandshakeStep({ orderToken, driverId, onDone, onLeave
     onDoneRef.current = onDone;
     onLeaveRef.current = onLeave;
     const photoMaxAttemptsRef = useRef(DEFAULT_PHOTO_MAX_ATTEMPTS);
+    const settingsRef = useRef<Omit<WizardSettings, 'photoMaxAttempts'>>({ surveyQuestions: NOTHING_ASKED, ratingRequired: false, ratingConfirmButton: true });
     const doneRef = useRef(false);
     const stoppedRef = useRef(false);
     const mountedRef = useRef(false);
@@ -105,6 +110,7 @@ export default function LvaHandshakeStep({ orderToken, driverId, onDone, onLeave
         }
         if (response.status === 200) {
             photoMaxAttemptsRef.current = photoMaxAttemptsFrom(parsed);
+            settingsRef.current = { surveyQuestions: surveyQuestionsFrom(parsed), ...ratingSettingsFrom(parsed) };
         }
         return handshakeOutcome(response.status, parsed);
     };
@@ -118,7 +124,7 @@ export default function LvaHandshakeStep({ orderToken, driverId, onDone, onLeave
         if (toastMessage) {
             toast.success(toastMessage);
         }
-        onDoneRef.current(photoMaxAttemptsRef.current);
+        onDoneRef.current({ photoMaxAttempts: photoMaxAttemptsRef.current, ...settingsRef.current });
     };
 
     // The first report_expired or handshake_driver_mismatch ends the step: one alert, and its OK leaves the wizard. Every later answer is dropped.
