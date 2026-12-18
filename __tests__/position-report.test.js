@@ -103,6 +103,12 @@ describe('createPositionReporter', () => {
         await expect(reporter.report('interval')).resolves.toBe('sent');
     });
 
+    it('logs the code of a location error that is not an Error', async () => {
+        const { reporter, logger } = makeReporter({ getPosition: jest.fn(() => Promise.reject(1)) });
+        await expect(reporter.report('ready')).resolves.toBe('failed');
+        expect(logger.warn).toHaveBeenCalledWith('[PositionReport] failed:', 'ready', '1');
+    });
+
     it('gives up on a post that hangs', async () => {
         jest.useFakeTimers();
         const { reporter, post, logger } = makeReporter({ post: jest.fn(() => new Promise(() => {})) });

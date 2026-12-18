@@ -56,7 +56,8 @@ export const createPositionReporter = ({ getPosition, post, isOnline, now = Date
             logger.log('[PositionReport] sent', reason);
             return 'sent';
         } catch (error) {
-            logger.warn('[PositionReport] failed:', reason, error?.message);
+            // The location library rejects with a numeric error code, not an Error.
+            logger.warn('[PositionReport] failed:', reason, error?.message ?? String(error));
             return 'failed';
         } finally {
             busy = false;

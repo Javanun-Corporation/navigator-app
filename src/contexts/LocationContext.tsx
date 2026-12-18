@@ -126,6 +126,8 @@ export const LocationProvider = ({ children }) => {
             return;
         }
 
+        // A replaced reporter must not post for the previous driver.
+        let disposed = false;
         reporterRef.current = createPositionReporter({
             getPosition: async () => {
                 const location = await BackgroundGeolocation.getCurrentPosition({
@@ -142,8 +144,12 @@ export const LocationProvider = ({ children }) => {
                 return location;
             },
             post: (body) => adapter.post(`drivers/${driver.id}/track`, body),
-            isOnline: () => isOnlineRef.current,
+            isOnline: () => !disposed && isOnlineRef.current,
         });
+
+        return () => {
+            disposed = true;
+        };
     }, [driver?.id, adapter]);
 
     // Report the position when the driver goes online.
@@ -166,7 +172,7 @@ export const LocationProvider = ({ children }) => {
         return () => {
             subscription.remove();
         };
-    }, [isOnline]);
+    }, []);
 
     // Report the position every minute while online and in front.
     useEffect(() => {
@@ -205,7 +211,8 @@ export const LocationProvider = ({ children }) => {
             (state) => {
                 //console.log('[BackgroundGeolocation] is ready:', state);
                 geoReadyRef.current = true;
-                if (isOnlineRef.current) reporterRef.current?.report('ready');
+                // This callback runs again on every driver replacement, so report only when one is due (online, in front, none in the last minute).
+                if (reporterRef.current?.isDue(AppState.currentState)) reporterRef.current.report('ready');
                 if (isOnline) {
                     startTracking();
                 }
