@@ -1,10 +1,13 @@
 import { Place, Point } from '@fleetbase/sdk';
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import BackgroundFetch from 'react-native-background-fetch';
 import BackgroundGeolocation from 'react-native-background-geolocation';
 import useFleetbase from '../hooks/use-fleetbase';
 import useStorage from '../hooks/use-storage';
 import { config, isEmpty } from '../utils';
+import { isReturnToForeground } from '../utils/order-refresh';
+import { createPositionReporter, POSITION_REPORT_TICK_MS } from '../utils/position-report';
 import { useAuth } from './AuthContext';
 
 const LocationContext = createContext({
@@ -20,6 +23,10 @@ export const LocationProvider = ({ children }) => {
     const [authToken] = useStorage('_driver_token');
     const [location, setLocation] = useStorage(`${driver?.id ?? 'anon'}_location`, {});
     const [isTracking, setIsTracking] = useState(false);
+    const isOnlineRef = useRef(isOnline);
+    const geoReadyRef = useRef(false);
+    const reporterRef = useRef<ReturnType<typeof createPositionReporter> | null>(null);
+    isOnlineRef.current = isOnline;
 
     // Manually track location
     const trackLocation = useCallback(async () => {
@@ -112,6 +119,76 @@ export const LocationProvider = ({ children }) => {
         });
     }, []);
 
+    // One position reporter per driver. It must not call trackDriver or setDriver: a replaced driver object runs `ready` again.
+    useEffect(() => {
+        if (!driver || !adapter) {
+            reporterRef.current = null;
+            return;
+        }
+
+        // A replaced reporter must not post for the previous driver.
+        let disposed = false;
+        reporterRef.current = createPositionReporter({
+            getPosition: async () => {
+                const location = await BackgroundGeolocation.getCurrentPosition({
+                    samples: 3,
+                    persist: false,
+                    timeout: 30,
+                    maximumAge: 5000,
+                    desiredAccuracy: 10,
+                    extras: {
+                        event: 'positionReport',
+                    },
+                });
+                setLocation(location);
+                return location;
+            },
+            post: (body) => adapter.post(`drivers/${driver.id}/track`, body),
+            isOnline: () => !disposed && isOnlineRef.current,
+        });
+
+        return () => {
+            disposed = true;
+        };
+    }, [driver?.id, adapter]);
+
+    // Report the position when the driver goes online.
+    useEffect(() => {
+        if (driver?.id && isOnline && geoReadyRef.current) {
+            reporterRef.current?.report('online');
+        }
+    }, [driver?.id, isOnline]);
+
+    // Report the position when the app comes back to the front.
+    useEffect(() => {
+        let previousState = AppState.currentState;
+        const subscription = AppState.addEventListener('change', (nextState) => {
+            if (isReturnToForeground(previousState, nextState) && isOnlineRef.current && geoReadyRef.current) {
+                reporterRef.current?.report('foreground');
+            }
+            previousState = nextState;
+        });
+
+        return () => {
+            subscription.remove();
+        };
+    }, []);
+
+    // Report the position every minute while online and in front.
+    useEffect(() => {
+        if (!isOnline) return;
+
+        const interval = setInterval(() => {
+            if (geoReadyRef.current && reporterRef.current?.isDue(AppState.currentState)) {
+                reporterRef.current?.report('interval');
+            }
+        }, POSITION_REPORT_TICK_MS);
+
+        return () => {
+            clearInterval(interval);
+        };
+    }, [isOnline]);
+
     useEffect(() => {
         if (!driver) return;
 
@@ -133,6 +210,9 @@ export const LocationProvider = ({ children }) => {
             },
             (state) => {
                 //console.log('[BackgroundGeolocation] is ready:', state);
+                geoReadyRef.current = true;
+                // This callback runs again on every driver replacement, so report only when one is due (online, in front, none in the last minute).
+                if (reporterRef.current?.isDue(AppState.currentState)) reporterRef.current.report('ready');
                 if (isOnline) {
                     startTracking();
                 }
